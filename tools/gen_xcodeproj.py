@@ -46,7 +46,8 @@ targets = {
         "resources": ["ScreenRecPro/Resources/Assets.xcassets", "ScreenRecPro/Resources/GoogleService-Info.plist",
                       "ScreenRecPro/Resources/PrivacyInfo.xcprivacy", "VG:Localizable.strings", "VG:InfoPlist.strings"],
         "packages": ["FirebaseCore", "FirebaseCrashlytics", "FirebaseAnalytics", "FirebaseRemoteConfig",
-                     "GoogleMobileAds", "UserMessagingPlatform", "AdjustSdk"],
+                     "FirebaseMessaging", "FirebaseInAppMessaging-Beta",
+                     "GoogleMobileAds", "GoogleUserMessagingPlatform", "AdjustSdk"],
         "bundle": "com.ol.mob.screen.recorder.app",
         "plist": "ScreenRecPro/Info.plist", "ent": "ScreenRecPro/ScreenRecPro.entitlements",
         "deploy": "16.0",
@@ -71,12 +72,13 @@ targets = {
 
 packages = {
     "firebase-ios-sdk": ("https://github.com/firebase/firebase-ios-sdk.git", "12.0.0",
-                         ["FirebaseCore", "FirebaseCrashlytics", "FirebaseAnalytics", "FirebaseRemoteConfig"]),
+                         ["FirebaseCore", "FirebaseCrashlytics", "FirebaseAnalytics", "FirebaseRemoteConfig",
+                          "FirebaseMessaging", "FirebaseInAppMessaging-Beta"]),
     "swift-package-manager-google-mobile-ads": (
-        "https://github.com/googleads/swift-package-manager-google-mobile-ads.git", "12.0.0", ["GoogleMobileAds"]),
+        "https://github.com/googleads/swift-package-manager-google-mobile-ads.git", "13.13.0", ["GoogleMobileAds"]),
     "swift-package-manager-google-user-messaging-platform": (
         "https://github.com/googleads/swift-package-manager-google-user-messaging-platform.git", "3.0.0",
-        ["UserMessagingPlatform"]),
+        ["GoogleUserMessagingPlatform"]),
     "ios_sdk": ("https://github.com/adjust/ios_sdk.git", "5.0.0", ["AdjustSdk"]),
 }
 product_pkg = {p: name for name, (_, _, prods) in packages.items() for p in prods}

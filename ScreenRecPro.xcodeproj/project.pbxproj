@@ -291,13 +291,13 @@
 /* Begin XCSwiftPackageProductDependency section */
 		34DE12FA2C539756E46F2056 = {isa = XCSwiftPackageProductDependency; package = EC914B8139F53BCF6E442486; productName = FirebaseCore; };
 		947523831625BF5443F563FA = {isa = XCSwiftPackageProductDependency; package = EC914B8139F53BCF6E442486; productName = FirebaseAnalytics; };
-		BE322D72168FF8750816237C = {isa = XCSwiftPackageProductDependency; package = 4D36E747F813C44550698786; productName = UserMessagingPlatform; };
+		BE322D72168FF8750816237C = {isa = XCSwiftPackageProductDependency; package = 4D36E747F813C44550698786; productName = GoogleUserMessagingPlatform; };
 		E453D9382B0B4372FE971004 = {isa = XCSwiftPackageProductDependency; package = EC914B8139F53BCF6E442486; productName = FirebaseCrashlytics; };
 		EF7BCA2EB93E3AA5381B13EA = {isa = XCSwiftPackageProductDependency; package = 7B3508CAE773B5D814117EA1; productName = GoogleMobileAds; };
 		8B963E2C2C0DF064B910682D = {isa = XCSwiftPackageProductDependency; package = EC914B8139F53BCF6E442486; productName = FirebaseRemoteConfig; };
 		59DD2C4CD86D4627F3331552 = {isa = XCSwiftPackageProductDependency; package = EB9EDFA4F0A4E78AF6EAB0AA; productName = AdjustSdk; };
 		66DD1E87F28A5272698C46B5 = {isa = XCSwiftPackageProductDependency; package = EC914B8139F53BCF6E442486; productName = FirebaseMessaging; };
-		B0CDC44DF52040901AB9AAC5 = {isa = XCSwiftPackageProductDependency; package = EC914B8139F53BCF6E442486; productName = FirebaseInAppMessaging; };
+		B0CDC44DF52040901AB9AAC5 = {isa = XCSwiftPackageProductDependency; package = EC914B8139F53BCF6E442486; productName = "FirebaseInAppMessaging-Beta"; };
 /* End XCSwiftPackageProductDependency section */
 
 	};
