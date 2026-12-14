@@ -47,34 +47,46 @@ enum TextRenderer {
 
     /// Renders `item` for a frame `frameHeight` px tall.
     /// Pass `frameWidth` so long copy wraps inside the video frame instead of overflowing.
-    static func image(for item: TextItem, frameHeight: CGFloat, frameWidth: CGFloat = 0) -> UIImage {
-        let key = "\(item.styleKey)|\(Int(item.size * 1000))|\(Int(frameHeight))|\(Int(frameWidth))" as NSString
+    /// `showPlaceholder` is editor-preview only — never bake placeholder copy into exports.
+    static func image(for item: TextItem, frameHeight: CGFloat, frameWidth: CGFloat = 0,
+                      showPlaceholder: Bool = false) -> UIImage {
+        let key = "\(item.styleKey)|\(Int(item.size * 1000))|\(Int(frameHeight))|\(Int(frameWidth))|\(showPlaceholder)" as NSString
         if let hit = cache.object(forKey: key) { return hit }
         let fontSize = max(6, CGFloat(item.size) * frameHeight)
         // Keep text inside ~92% of the frame width (padding for outline / shadow).
         let maxWidth = frameWidth > 0
             ? max(fontSize * 3, frameWidth * 0.92)
             : fontSize * 18
-        let img = render(item, fontSize: fontSize, maxWidth: maxWidth)
+        let img = render(item, fontSize: fontSize, maxWidth: maxWidth, showPlaceholder: showPlaceholder)
         cache.setObject(img, forKey: key)
         return img
     }
 
-    static func render(_ item: TextItem, fontSize: CGFloat, maxWidth: CGFloat = .greatestFiniteMagnitude) -> UIImage {
+    static func render(_ item: TextItem, fontSize: CGFloat, maxWidth: CGFloat = .greatestFiniteMagnitude,
+                       showPlaceholder: Bool = false) -> UIImage {
         let font = font(item.fontID, size: fontSize, bold: item.bold)
         let para = NSMutableParagraphStyle()
         para.alignment = item.align == .left ? .left : item.align == .right ? .right : .center
         para.lineSpacing = CGFloat(item.lineSpacing) * fontSize
         para.lineBreakMode = .byWordWrapping
 
-        let fill = UIColor(argb: item.colorARGB)
+        let trimmed = item.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let isPlaceholder = showPlaceholder && trimmed.isEmpty
+        // Empty overlay: light placeholder when fill is black so it stays visible on dark clips.
+        let fill: UIColor = {
+            if !isPlaceholder { return UIColor(argb: item.colorARGB) }
+            let c = item.colorARGB
+            let r = Double((c >> 16) & 0xFF), g = Double((c >> 8) & 0xFF), b = Double(c & 0xFF)
+            let dark = (0.299 * r + 0.587 * g + 0.114 * b) < 140
+            return dark ? UIColor.white.withAlphaComponent(0.85) : UIColor.black.withAlphaComponent(0.55)
+        }()
         var attrs: [NSAttributedString.Key: Any] = [
             .font: font,
             .foregroundColor: fill,
             .paragraphStyle: para,
             .kern: CGFloat(item.letterSpacing) * fontSize
         ]
-        let text = item.text.isEmpty ? " " : item.text
+        let text = isPlaceholder ? L("your_text") : (trimmed.isEmpty ? " " : item.text)
         let wrapWidth = max(fontSize, maxWidth.isFinite ? maxWidth : fontSize * 18)
         let bounds = (text as NSString).boundingRect(
             with: CGSize(width: wrapWidth, height: .greatestFiniteMagnitude),

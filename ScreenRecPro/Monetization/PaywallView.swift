@@ -190,6 +190,7 @@ struct PaywallView: View {
                 watchingAd = true
                 AppAnalytics.rewardedOffered(source: "paywall")
                 AppAnalytics.featureStart(AppAnalytics.Feature.rewardedUnlock)
+                ads.preload()
                 ads.showRewarded(placement: "paywall_reward_button") { earned in
                     watchingAd = false
                     guard earned else {
@@ -206,7 +207,8 @@ struct PaywallView: View {
                     }
                 }
             } label: {
-                Label(ads.rewardedLoading && !ads.isRewardedReady ? L("reward_loading") : L("reward_watch_cta"),
+                Label(watchingAd || (ads.rewardedLoading && !ads.isRewardedReady)
+                      ? L("reward_loading") : L("reward_watch_cta"),
                       systemImage: "play.rectangle.fill")
                     .font(.subheadline.weight(.semibold))
                     .frame(maxWidth: .infinity)

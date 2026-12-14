@@ -59,8 +59,11 @@ struct EditTabView: View {
         }
         .sheet(item: $purpose) { p in
             MediaPickerSheet(purpose: p) { urls in
+                // Route before clearing purpose so merge always sees the full URL list.
+                let picked = urls
+                let forPurpose = p
+                route(picked, for: forPurpose)
                 purpose = nil
-                route(urls, for: p)
             }
             .onAppear { AdsManager.shared.purgeOrphanedAdViews() }
             .analyticsScreen(AppAnalytics.Screen.mediaPicker, screenClass: "MediaPickerSheet",
@@ -99,8 +102,12 @@ struct EditTabView: View {
         case .aiEdit: r.open(.studio(urls: [first], mode: .ai))
         case .captions: r.open(.studio(urls: [first], mode: .captions))
         case .merge:
-            if urls.count < 2 { RecordingController.shared.notice = L("merge_need_two") }
-            else { r.open(.studio(urls: urls, mode: .merge)) }
+            let clips = urls.filter { MediaLibrary.kindOf($0) != nil }
+            if clips.count < 2 {
+                RecordingController.shared.notice = L("merge_need_two")
+            } else {
+                r.open(.studio(urls: clips, mode: .merge))
+            }
         case .trim: r.open(.trim(urls: [first], mode: .trim))
         case .compress: r.open(.trim(urls: urls, mode: .compress))
         case .gif: r.open(.trim(urls: [first], mode: .gif))

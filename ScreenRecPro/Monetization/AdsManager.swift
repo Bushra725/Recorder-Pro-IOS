@@ -539,9 +539,29 @@ final class AdsManager: NSObject, ObservableObject {
 
     /// `completion(true)` only when the SDK reported the reward.
     func showRewarded(placement: String = "paywall_reward_button", completion: @escaping (Bool) -> Void) {
-        guard sdkReady, rc.rewardedEnabled || rc.rewardedInterstitialEnabled,
-              let vc = UIApplication.topViewController() else {
+        guard sdkReady, rc.rewardedEnabled || rc.rewardedInterstitialEnabled else {
             AppAnalytics.ad(status: "skipped_disabled", format: "rewarded", placement: placement)
+            completion(false); return
+        }
+        // If nothing is cached yet, kick a load and wait briefly instead of failing immediately.
+        if !isRewardedReady {
+            preload()
+            Task { @MainActor in
+                for _ in 0..<20 {
+                    if self.isRewardedReady { break }
+                    try? await Task.sleep(nanoseconds: 400_000_000)
+                }
+                self.presentRewardedIfReady(placement: placement, completion: completion)
+            }
+            return
+        }
+        presentRewardedIfReady(placement: placement, completion: completion)
+    }
+
+    private func presentRewardedIfReady(placement: String, completion: @escaping (Bool) -> Void) {
+        guard let vc = UIApplication.topViewController() else {
+            AppAnalytics.ad(status: "not_ready", format: "rewarded", placement: placement, unitId: AdConfig.rewarded,
+                            errorCode: "no_view_controller")
             completion(false); return
         }
         rewardEarned = false

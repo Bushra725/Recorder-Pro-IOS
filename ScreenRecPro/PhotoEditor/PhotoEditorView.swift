@@ -390,7 +390,8 @@ private struct PhotoTextItemView: View {
         let image = TextRenderer.image(
             for: item,
             frameHeight: frame.height * scale,
-            frameWidth: frame.width * scale
+            frameWidth: frame.width * scale,
+            showPlaceholder: true
         )
         let selected = m.selectedTextID == item.id
         let drawW = image.size.width / scale

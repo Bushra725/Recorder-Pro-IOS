@@ -216,6 +216,10 @@
 "ios_cancel_subscription_hint" = "Apple handles cancellation, payment method and auto-renewal. You keep PRO until the paid period ends.";
 "ios_checking_subscription" = "Checking the App Store…";
 "ios_choose_from_photos" = "Choose from Photos";
+"ios_choose_video" = "Choose a video";
+"ios_choose_videos_photos" = "Choose videos or photos";
+"ios_screenshot_hint_record" = "Start a recording first, then tap Screenshot again (or use Lock Screen / Dynamic Island controls) to capture the screen.";
+"merge_selected_count" = "%d selected — pick at least 2";
 "ios_continue" = "Continue";
 "ios_countdown_note" = "iOS always counts down 3 seconds before a broadcast. Longer settings add to it.";
 "ios_draft_restored" = "Draft restored";

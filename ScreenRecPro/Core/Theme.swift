@@ -62,9 +62,9 @@ enum Brand {
     static let text = Color.dynamic(light: 0x15151C, dark: 0xF2F2F5)
     static let textMuted = Color.dynamic(light: 0x6B6B78, dark: 0x9A9AA6)
 
-    /// Text / sticker colour swatches (editor).
+    /// Text / sticker colour swatches (editor). Black first — default fill for new text.
     static let editSwatches: [UInt32] = [
-        0xFFFFFFFF, 0xFF111111, 0xFFE53935, 0xFFFF9800, 0xFFFFEE58,
+        0xFF111111, 0xFFFFFFFF, 0xFFE53935, 0xFFFF9800, 0xFFFFEE58,
         0xFF4CAF50, 0xFF26A69A, 0xFF26C6DA, 0xFF42A5F5, 0xFF7E57C2
     ]
 

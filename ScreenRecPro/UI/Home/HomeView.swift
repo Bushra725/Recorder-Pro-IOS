@@ -194,9 +194,8 @@ struct HomeView: View {
         } message: { Text(L("ios_first_video_body")) }
         .alert(L("action_screenshot"), isPresented: $showScreenshotHint) {
             Button(L("start_recording")) { onMain(after: 0.4) { startRecording() } }
-            Button(L("ios_import_screenshots")) { onMain(after: 0.4) { pickerPurpose = .importScreenshots } }
             Button(L("cancel"), role: .cancel) {}
-        } message: { Text(L("ios_screenshot_hint")) }
+        } message: { Text(L("ios_screenshot_hint_record")) }
         .alert(L("live_rtmp_title"), isPresented: $showLiveInfo) {
             Button(L("live_youtube_sub")) {
                 UIApplication.shared.open(URL(string: "https://studio.youtube.com")!)
@@ -319,11 +318,21 @@ struct HomeView: View {
             }
             ToolCircle(icon: "person.crop.rectangle", label: L("tool_facecam"), selected: false) {
                 AppAnalytics.tap("btn_tool_facecam")
-                pickerPurpose = .facecam
+                // Prefer latest library video so the camera opens immediately (reaction flow).
+                if let latest = library.videos.first {
+                    router.open(.facecam(latest.url))
+                } else {
+                    pickerPurpose = .facecam
+                }
             }
             ToolCircle(icon: "camera.viewfinder", label: L("action_screenshot"), selected: false) {
                 AppAnalytics.tap("btn_tool_screenshot", value: rec.isBusy ? "recording" : "idle")
-                if rec.isBusy { rec.screenshot(source: "home") } else { showScreenshotHint = true }
+                if rec.isBusy {
+                    rec.screenshot(source: "home")
+                } else {
+                    // Idle: do not open Photos — guide user to record, then capture.
+                    showScreenshotHint = true
+                }
             }
             ToolCircle(icon: "platter.2.filled.iphone",
                        label: L("ios_tool_live_controls"), selected: prefs.liveControls) {

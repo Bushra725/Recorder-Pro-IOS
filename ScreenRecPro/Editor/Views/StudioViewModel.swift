@@ -392,10 +392,14 @@ final class StudioViewModel: ObservableObject {
         // Keep new text ≥ ~24 pt on the export frame (and never below the model default).
         let frameH = max(1, project?.renderSize.height ?? 1080)
         let minSize = TextItem.size(forPoints: 24, frameHeight: frameH)
-        if kind == .text && template == nil {
-            item.colorARGB = 0xFF000000
-            item.outlineARGB = 0xB4FFFFFF
-            item.size = max(item.size, minSize, 0.1)
+        if kind == .text {
+            // Always default new / free-typed text to black (templates keep their own colours).
+            if template == nil {
+                item.colorARGB = 0xFF000000
+                item.outline = true
+                item.outlineARGB = 0xB4FFFFFF
+                item.size = max(item.size, minSize, 0.1)
+            }
         }
         if kind == .sticker && template == nil {
             item.size = max(0.1, minSize)

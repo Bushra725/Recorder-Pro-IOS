@@ -149,22 +149,42 @@ struct OverlayRangePicker: View {
     let apply: (Int64, Int64, Bool) -> Void   // start, end, staged
 
     var body: some View {
-        let total = vm.totalMs
+        let total = max(80, vm.totalMs)
+        let endShown = end >= total || end == .max ? total : min(end, total)
+        let startShown = max(0, min(start, max(0, endShown - 80)))
+        let atPlayhead = startShown == vm.playheadMs || abs(startShown - vm.playheadMs) < 40
+        let entire = startShown == 0 && (end >= total || end == .max)
+        let thisClip: Bool = {
+            let tl = vm.state.timeline
+            guard let i = tl.clipIndex(at: vm.playheadMs) else { return false }
+            let s = tl.timelineStart(of: i)
+            let e = s + tl.clips[i].timelineDurationMs
+            return startShown == s && abs(endShown - min(e, total)) < 40
+        }()
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
-                Chip(title: L("overlay_entire"), selected: start == 0 && end >= total) { apply(0, .max, false) }
-                Chip(title: L("overlay_playhead"), selected: false) { apply(vm.playheadMs, .max, false) }
-                Chip(title: L("overlay_this_clip"), selected: false) {
+                Chip(title: L("overlay_entire"), selected: entire) {
+                    apply(0, .max, false)
+                }
+                Chip(title: L("overlay_playhead"), selected: atPlayhead && !entire) {
+                    // From playhead through the end of the timeline (not a 0-length window).
+                    let s = min(vm.playheadMs, max(0, total - 80))
+                    apply(s, .max, false)
+                }
+                Chip(title: L("overlay_this_clip"), selected: thisClip && !entire) {
                     let tl = vm.state.timeline
                     if let i = tl.clipIndex(at: vm.playheadMs) {
                         let s = tl.timelineStart(of: i)
-                        apply(s, s + tl.clips[i].timelineDurationMs, false)
+                        let e = max(s + 80, s + tl.clips[i].timelineDurationMs)
+                        apply(s, e >= total ? .max : e, false)
+                    } else {
+                        apply(0, .max, false)
                     }
                 }
             }
-            RangeSliderView(total: total, start: max(0, min(start, total)), end: max(0, min(end, total)),
+            RangeSliderView(total: total, start: startShown, end: endShown,
                             onChange: { a, b in apply(a, b, true) }, onCommit: { vm.commitStaged() })
-            Text(L("timing_range", Int(min(start, total) / 1000), Int(min(end, total) / 1000)))
+            Text(L("timing_range", Int(startShown / 1000), Int(endShown / 1000)))
                 .font(.caption2).foregroundStyle(.white.opacity(0.6))
         }
     }

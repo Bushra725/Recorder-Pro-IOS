@@ -120,10 +120,16 @@ final class MediaLibrary: ObservableObject {
 
     nonisolated static func kindOf(_ url: URL) -> MediaItem.Kind? {
         switch url.pathExtension.lowercased() {
-        case "mp4", "mov", "m4v": return .video
-        case "png", "jpg", "jpeg", "heic": return .photo
+        case "mp4", "mov", "m4v", "avi", "mkv": return .video
+        case "png", "jpg", "jpeg", "heic", "heif", "webp", "tif", "tiff", "bmp": return .photo
         case "gif": return .gif
-        default: return nil
+        default:
+            // Temp imports sometimes lack a reliable extension — sniff UTI if possible.
+            if let type = try? url.resourceValues(forKeys: [.contentTypeKey]).contentType {
+                if type.conforms(to: .movie) || type.conforms(to: .video) { return .video }
+                if type.conforms(to: .image) { return .photo }
+            }
+            return nil
         }
     }
 

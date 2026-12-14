@@ -316,7 +316,8 @@ private struct OverlayItemView: View {
         let image = TextRenderer.image(
             for: item,
             frameHeight: frameSize.height * scale,
-            frameWidth: frameSize.width * scale
+            frameWidth: frameSize.width * scale,
+            showPlaceholder: true
         )
         let drawW = image.size.width / scale
         let drawH = image.size.height / scale

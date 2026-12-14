@@ -60,12 +60,23 @@ struct TextStyleEditor<Target: TextStyleTarget>: View {
 
     // MARK: tabs
 
+    /// Dark on-video fills need a light placeholder so the field stays readable.
+    private var fillIsDark: Bool {
+        let c = item.colorARGB
+        let r = Double((c >> 16) & 0xFF), g = Double((c >> 8) & 0xFF), b = Double(c & 0xFF)
+        return (0.299 * r + 0.587 * g + 0.114 * b) < 140
+    }
+
     private var keyboard: some View {
         HStack {
-            TextField(L("your_text"), text: $draft, axis: .vertical)
+            TextField("", text: $draft, prompt: Text(L("your_text"))
+                .foregroundStyle(fillIsDark ? Color.white.opacity(0.55) : Color.black.opacity(0.35)),
+                       axis: .vertical)
                 .lineLimit(1...3)
-                .textFieldStyle(.roundedBorder)
-                .foregroundStyle(.black)
+                .padding(8)
+                .background(fillIsDark ? Color.black.opacity(0.55) : Color.white, in: RoundedRectangle(cornerRadius: 8))
+                .foregroundStyle(fillIsDark ? Color.white : Color.black)
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.white.opacity(0.25)))
             Button(L("done")) {
                 let t = draft.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !t.isEmpty { update { $0.text = t } }

@@ -48,10 +48,18 @@ struct MediaPickerSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
+                    // Library first for video tools (Facecam / merge) so it does not feel like a Photos dump.
+                    if !purpose.photosOnly && !items.isEmpty {
+                        Text(L("app_name")).font(.headline)
+                        LazyVGrid(columns: columns, spacing: 4) {
+                            ForEach(items) { item in cell(item) }
+                        }
+                    }
                     PhotosPicker(selection: $photoItems,
                                  maxSelectionCount: purpose.multi ? 20 : 1,
                                  matching: filter) {
-                        Label(L("ios_choose_from_photos"), systemImage: "photo.on.rectangle.angled")
+                        Label(photosPickerLabel, systemImage: purpose.videos && !purpose.photos
+                              ? "film" : "photo.on.rectangle.angled")
                             .font(.body.weight(.semibold))
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 14)
@@ -61,17 +69,14 @@ struct MediaPickerSheet: View {
                         Text(L(hint)).font(.footnote).foregroundStyle(Brand.textMuted)
                     }
                     if purpose.multi && !selected.isEmpty {
-                        Text("\(selected.count)").font(.headline.monospacedDigit()).padding(.top, 4)
+                        Text(purpose == .merge
+                              ? L("merge_selected_count", selected.count)
+                              : "\(selected.count)")
+                            .font(.headline.monospacedDigit()).padding(.top, 4)
                         LazyVGrid(columns: columns, spacing: 4) {
                             ForEach(selected, id: \.path) { url in
                                 selectedCell(url)
                             }
-                        }
-                    }
-                    if !purpose.photosOnly && !items.isEmpty {
-                        Text(L("app_name")).font(.headline).padding(.top, 4)
-                        LazyVGrid(columns: columns, spacing: 4) {
-                            ForEach(items) { item in cell(item) }
                         }
                     }
                 }
@@ -85,7 +90,8 @@ struct MediaPickerSheet: View {
                 ToolbarItem(placement: .cancellationAction) { Button(L("cancel")) { dismiss() } }
                 if purpose.multi {
                     ToolbarItem(placement: .confirmationAction) {
-                        Button(L("done")) { finish(selected) }.disabled(selected.isEmpty)
+                        Button(L("done")) { finish(selected) }
+                            .disabled(purpose == .merge ? selected.count < 2 : selected.isEmpty)
                     }
                 }
             }
@@ -118,6 +124,17 @@ struct MediaPickerSheet: View {
         case .fileTransfer: return L("file_transfer")
         case .facecam: return L("tool_facecam")
         case .importScreenshots: return L("ios_import_screenshots")
+        }
+    }
+
+    private var photosPickerLabel: String {
+        switch purpose {
+        case .facecam, .editVideo, .aiEdit, .trim, .captions, .gif:
+            return L("ios_choose_video")
+        case .merge:
+            return L("ios_choose_videos_photos")
+        default:
+            return L("ios_choose_from_photos")
         }
     }
 
@@ -212,26 +229,37 @@ struct MediaPickerSheet: View {
         }
         loading = false
         photoItems = []
+        let imported = Self.dedupe(urls)
         if purpose.multi && !purpose.photosOnly {
-            selected += urls
-            // Merge / compress: leave as soon as we have enough picks (user can still Done earlier).
+            selected = Self.dedupe(selected + imported)
+            // Merge: leave only when we truly have ≥2 playable clips.
             if purpose == .merge, selected.count >= 2 {
                 finish(selected)
             } else if purpose == .compress, !selected.isEmpty {
                 // stay until Done — multiple clips are intentional
-            } else if !urls.isEmpty && purpose != .merge && purpose != .compress {
+            } else if !imported.isEmpty && purpose != .merge && purpose != .compress {
                 finish(selected)
             }
-        } else if !urls.isEmpty {
-            finish(urls)
+        } else if !imported.isEmpty {
+            finish(imported)
         }
     }
 
     private func finish(_ urls: [URL]) {
-        guard !urls.isEmpty else { return }
+        let unique = Self.dedupe(urls)
+        guard !unique.isEmpty else { return }
+        // Merge needs ≥2 clips; keep the sheet open and show the hint instead of failing outside.
+        if purpose == .merge, unique.count < 2 {
+            return
+        }
         // Hand off first so the parent can present the next screen while this sheet dismisses.
-        onPicked(urls)
+        onPicked(unique)
         dismiss()
+    }
+
+    private static func dedupe(_ urls: [URL]) -> [URL] {
+        var seen = Set<String>()
+        return urls.filter { seen.insert($0.standardizedFileURL.path).inserted }
     }
 }
 
