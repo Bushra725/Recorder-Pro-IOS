@@ -45,6 +45,7 @@ final class PostProcessor: ObservableObject {
             guard let data = try? Data(contentsOf: file) else { continue }
             if let saved = await MediaLibrary.shared.addImageData(data, ext: "png", prefix: "Screenshot") {
                 newest = saved
+                AppAnalytics.screenshotSaved(sizeKb: AppAnalytics.fileSizeKb(saved))
             }
             try? FileManager.default.removeItem(at: file)
         }
@@ -83,9 +84,16 @@ final class PostProcessor: ObservableObject {
                 if let saved = await MediaLibrary.shared.addVideo(from: finished, move: true) {
                     newest = saved
                     let ms = sidecar?.durationMs ?? VideoMeta.read(saved).durationMs
+                    AppAnalytics.recordStopped(
+                        durationMs: ms,
+                        sizeKb: AppAnalytics.fileSizeKb(saved)
+                    )
                     Engagement.shared.onRecordingFinished(durationMs: ms)
+                } else {
+                    AppAnalytics.mediaSaveFailed(mediaType: "video", reason: "library_add_failed")
                 }
             } catch {
+                AppAnalytics.recordFailed(reason: "postprocess_failed")
                 if !Prefs.shared.hideToasts { RecordingController.shared.notice = L("toast_nothing_captured") }
             }
             cleanup(raw, sidecarURL)

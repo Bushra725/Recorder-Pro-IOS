@@ -35,15 +35,34 @@ final class RecordingController: ObservableObject {
 
     /// Opens the system broadcast sheet. `limitSeconds` > 0 is a timed
     /// recording; `region` (normalised) crops the result afterwards.
-    func start(limitSeconds: Int = 0, region: CGRect? = nil) {
+    func start(limitSeconds: Int = 0, region: CGRect? = nil, source: String = "home") {
+        AppAnalytics.recordRequested(source: source, captureMode: "broadcast")
         Prefs.shared.publishCaptureSettings(limitSeconds: limitSeconds, region: region)
         AdsManager.shared.suppressAppOpenBriefly(60)
         presentBroadcastPicker()
+        armPickerTimeout()
+    }
+
+    /// The system broadcast sheet gives no cancel callback. If no capture starts
+    /// within 45 s the request is treated as cancelled (feature_complete).
+    private var pendingRequestID = 0
+    private func armPickerTimeout() {
+        pendingRequestID &+= 1
+        let id = pendingRequestID
+        onMain(after: 45) { [weak self] in
+            guard let self, self.pendingRequestID == id, self.status == .idle, self.picker != nil else { return }
+            self.pendingRequestID = 0
+            AppAnalytics.recordCancelled(reason: "broadcast_picker_dismissed")
+        }
     }
 
     private func presentBroadcastPicker() {
         guard let window = UIApplication.shared.connectedScenes
-            .compactMap({ $0 as? UIWindowScene }).flatMap(\.windows).first(where: \.isKeyWindow) else { return }
+            .compactMap({ $0 as? UIWindowScene }).flatMap(\.windows).first(where: \.isKeyWindow) else {
+            AppAnalytics.recordFailed(reason: "no_window")
+            return
+        }
+        AppAnalytics.broadcastPickerShown()
         let p = picker ?? RPSystemBroadcastPickerView(frame: CGRect(x: -100, y: -100, width: 44, height: 44))
         p.preferredExtension = AppConfig.broadcastExtensionID
         // The mic switch lives on the system sheet; the user's audio choice decides
@@ -63,14 +82,27 @@ final class RecordingController: ObservableObject {
 
     // MARK: - Controls
 
-    func pause() { DarwinEvent.pause.post(); Task { await RecordingActivityUpdater.apply(paused: true) } }
-    func resume() { DarwinEvent.resume.post(); Task { await RecordingActivityUpdater.apply(paused: false) } }
+    func pause() {
+        AppAnalytics.recordPaused()
+        DarwinEvent.pause.post()
+        Task { await RecordingActivityUpdater.apply(paused: true) }
+    }
+    func resume() {
+        AppAnalytics.recordResumed()
+        DarwinEvent.resume.post()
+        Task { await RecordingActivityUpdater.apply(paused: false) }
+    }
     func stop() {
+        // `record_stopped` is logged in PostProcessor with real duration + size.
         DarwinEvent.stop.post()
         SoundFx.recordStop()
         Task { await RecordingActivityUpdater.endAll() }
     }
-    func screenshot() { DarwinEvent.screenshot.post(); SoundFx.shutter() }
+    func screenshot(source: String = "live_controls") {
+        AppAnalytics.screenshotTaken(source: source)
+        DarwinEvent.screenshot.post()
+        SoundFx.shutter()
+    }
 
     // MARK: - State
 
@@ -86,10 +118,19 @@ final class RecordingController: ObservableObject {
         let was = status
         status = s
         elapsed = LiveClock.elapsed()
+        drainExtensionAnalytics()
         if s == .idle {
             ticker?.invalidate(); ticker = nil
             Task { await RecordingActivityUpdater.endAll() }
-            if was != .idle { PostProcessor.shared.collect() }
+            if was != .idle {
+                if !LiveClock.isExtensionAlive {
+                    AppAnalytics.extensionTerminated(
+                        reason: "heartbeat_lost",
+                        elapsedMs: Int64(elapsed * 1000)
+                    )
+                }
+                PostProcessor.shared.collect()
+            }
         } else if ticker == nil {
             ticker = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
                 Task { @MainActor in self?.elapsed = LiveClock.elapsed() }
@@ -98,12 +139,47 @@ final class RecordingController: ObservableObject {
     }
 
     private func onStarted() {
+        pendingRequestID = 0
         SoundFx.recordStart()
         sync()
+        let p = Prefs.shared
+        AppAnalytics.recordStarted(
+            resolution: p.resolution,
+            fps: p.fps,
+            audioMode: p.audioSource,
+            orientation: p.orientation
+        )
         if !Prefs.shared.hideToasts { notice = L("toast_recording_started") }
         picker?.removeFromSuperview()
         picker = nil
         startLiveActivity()
+    }
+
+    /// Drain GA4 events queued by the broadcast extension via App Group.
+    private func drainExtensionAnalytics() {
+        let d = AppGroup.defaults
+        guard let raw = d.string(forKey: SharedKeys.pendingAnalytics), !raw.isEmpty,
+              let data = raw.data(using: .utf8),
+              let events = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { return }
+        d.removeObject(forKey: SharedKeys.pendingAnalytics)
+        for e in events {
+            guard let name = e["name"] as? String else { continue }
+            var params = e
+            params.removeValue(forKey: "name")
+            let elapsed = Int64((params["elapsed_ms"] as? Int) ?? 0)
+            // Map extension-side events onto the sheet's taxonomy (app_error).
+            switch name {
+            case "extension_memory_warning":
+                AppAnalytics.extensionMemoryWarning(elapsedMs: elapsed)
+            case "extension_terminated":
+                AppAnalytics.extensionTerminated(reason: (params["reason"] as? String) ?? "unknown", elapsedMs: elapsed)
+            case "record_failed":
+                AppAnalytics.recordFailed(reason: (params["reason"] as? String) ?? "unknown",
+                                          errorCode: (params["error_code"] as? String) ?? "")
+            default:
+                AppAnalytics.log(name, params)
+            }
+        }
     }
 
     private func onFinished() {

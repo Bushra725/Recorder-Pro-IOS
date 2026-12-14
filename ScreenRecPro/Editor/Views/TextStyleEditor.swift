@@ -156,7 +156,7 @@ struct TextStyleEditor<Target: TextStyleTarget>: View {
             SoundFx.tick()
             update { t in
                 switch colorTarget {
-                case .text: t.colorARGB = argb ?? 0xFFFFFFFF
+                case .text: t.colorARGB = argb ?? 0xFF000000
                 case .border:
                     t.outline = argb != nil
                     if let argb { t.outlineARGB = argb }
@@ -188,9 +188,9 @@ struct TextStyleEditor<Target: TextStyleTarget>: View {
                 Image(systemName: "text.alignright").tag(TextItem.Align.right)
             }
             .pickerStyle(.segmented)
-            StagedSlider(label: L("text_style_size"), value: item.size, range: 0.015...0.3,
+            StagedSlider(label: L("text_style_size"), value: item.size, range: 0.04...0.55,
                          format: { "\(Int($0 * 1000))" },
-                         onChange: { v in update(staged: true) { $0.size = v } }, onCommit: { vm.commitStaged() })
+                         onChange: { v in update(staged: true) { $0.size = max(0.04, v) } }, onCommit: { vm.commitStaged() })
             StagedSlider(label: L("text_style_character"), value: item.letterSpacing, range: -0.05...0.5,
                          format: { String(format: "%.2f", $0) },
                          onChange: { v in update(staged: true) { $0.letterSpacing = v } }, onCommit: { vm.commitStaged() })

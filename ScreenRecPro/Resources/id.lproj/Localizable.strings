@@ -634,3 +634,9 @@
 "watermark_working_title" = "Menyelesaikan rekaman Anda";
 "your_text" = "Teks Anda";
 "ios_facecam_switch" = "Ganti kamera";
+
+/* Consent / push (added with GA4 + FCM integration) */
+"ios_privacy_options" = "Opsi privasi";
+"ios_privacy_options_sub" = "Ubah pilihan persetujuan iklan Anda";
+"ios_notifications" = "Notifikasi";
+"ios_notifications_sub" = "Tips, fitur baru, dan penawaran";

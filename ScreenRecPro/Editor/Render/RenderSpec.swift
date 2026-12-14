@@ -160,7 +160,7 @@ enum FramePipeline {
         var img = base
         let W = spec.renderSize.width, H = spec.renderSize.height
         for item in spec.texts where item.visible(at: timeMs) {
-            guard let cg = TextRenderer.image(for: item, frameHeight: H).cgImage else { continue }
+            guard let cg = TextRenderer.image(for: item, frameHeight: H, frameWidth: W).cgImage else { continue }
             var t = CIImage(cgImage: cg)
             let tw = t.extent.width, th = t.extent.height
             t = t.transformed(by: CGAffineTransform(translationX: -tw / 2, y: -th / 2))

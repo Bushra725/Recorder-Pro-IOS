@@ -6,15 +6,42 @@ import UIKit
 final class AppDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
-        // Firebase first (Crashlytics, Analytics, Remote Config).
+        // Firebase first (Crashlytics, Analytics, Remote Config, Messaging, In-App Messaging).
         FirebaseApp.configure()
         Crashlytics.crashlytics().setCrashlyticsCollectionEnabled(true)
+        Crashlytics.crashlytics().setCustomValue(AppConfig.version, forKey: "app_version_build")
+        AppAnalytics.start()
         RemoteConfigManager.shared.start()
         AdjustTracker.start()
+        PushManager.shared.configure(application: application)
 
         MediaLibrary.purgeTrash()
         Store.shared.start()
+
+        // Launched from a push tap while the app was not running.
+        if let push = launchOptions?[.remoteNotification] as? [AnyHashable: Any] {
+            let link = (push["deep_link"] as? String) ?? (push["link"] as? String)
+            Task { @MainActor in PushManager.handleDeepLink(link) }
+        }
         return true
+    }
+
+    func application(_ application: UIApplication,
+                     didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
+        PushManager.shared.didRegister(deviceToken: deviceToken)
+    }
+
+    func application(_ application: UIApplication,
+                     didFailToRegisterForRemoteNotificationsWithError error: Error) {
+        PushManager.shared.didFailToRegister(error: error)
+    }
+
+    func application(_ application: UIApplication,
+                     didReceiveRemoteNotification userInfo: [AnyHashable: Any],
+                     fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void) {
+        // Silent / data-only pushes (e.g. "refresh remote config").
+        Task { @MainActor in RemoteConfigManager.shared.refreshIfStale() }
+        completionHandler(.newData)
     }
 
     func application(_ application: UIApplication,
@@ -52,7 +79,7 @@ struct RootView: View {
             case .splash:
                 SplashView { finishSplash() }
             case .onboarding:
-                OnboardingView { stage = .main }
+                OnboardingView { enterMain(fromOnboarding: true) }
             case .main:
                 HomeView()
             }
@@ -68,8 +95,12 @@ struct RootView: View {
                 RecordingController.shared.sync()
                 PostProcessor.shared.collect()
                 MediaLibrary.shared.reload()
+                RemoteConfigManager.shared.refreshIfStale()
+                // Consent / ATT may have been interrupted (no network, app
+                // backgrounded under the prompt): finish it on the next foreground.
+                if stage != .splash { AdsManager.shared.start() }
                 if wentToBackground, stage == .main {
-                    AdsManager.shared.showAppOpenIfAvailable()
+                    AdsManager.shared.showAppOpenIfAvailable(placement: "app_resume")
                 }
                 wentToBackground = false
             case .background:
@@ -93,12 +124,18 @@ struct RootView: View {
         if !prefs.onboardingDone {
             stage = .onboarding
         } else {
-            // The splash already took ~1.4 s; show a ready app-open ad on top of home.
-            stage = .main
-            onMain(after: 1.2) {
-                AdsManager.shared.showAppOpenIfAvailable()
-            }
+            enterMain(fromOnboarding: false)
         }
+    }
+
+    private func enterMain(fromOnboarding: Bool) {
+        stage = .main
+        // The splash already took ~1.4 s; show a ready app-open ad on top of home.
+        onMain(after: fromOnboarding ? 0.8 : 1.2) {
+            AdsManager.shared.showAppOpenIfAvailable(placement: "app_launch")
+        }
+        // Notification permission: once, after consent/ATT settled, never over another dialog.
+        PushManager.shared.requestAuthorizationIfNeeded(after: RemoteConfigManager.shared.pushPromptDelaySeconds)
     }
 }
 
@@ -135,6 +172,7 @@ struct SplashView: View {
             }
             .opacity(appear ? 1 : 0)
         }
+        .analyticsScreen(AppAnalytics.Screen.splash, screenClass: "SplashView", entry: "cold_launch", exit: { "auto" })
         .onAppear {
             withAnimation(.spring(response: 0.5, dampingFraction: 0.7)) { appear = true }
             pulse = true

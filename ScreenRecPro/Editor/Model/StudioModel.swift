@@ -150,15 +150,24 @@ struct TextItem: Identifiable, Equatable, Codable, Hashable {
     var x: Double = 0.5
     var y: Double = 0.5
     /// Font size as a fraction of the output frame height.
-    var size: Double = 0.06
+    /// Default ≈ 10% of frame (≥ 24 pt on typical phone previews).
+    var size: Double = 0.1
     var rotation: Double = 0
-    var colorARGB: UInt32 = 0xFFFFFFFF
+    /// Default fill is black so new text is readable on light clips.
+    var colorARGB: UInt32 = 0xFF000000
     var fontID: String = "sans"
     var bold: Bool = true
     var opacity: Double = 1
     var outline: Bool = true
-    var outlineARGB: UInt32 = 0xBE000000
+    /// Light outline pairs with the default black fill.
+    var outlineARGB: UInt32 = 0xB4FFFFFF
     var outlineWidth: Double = 0.14
+
+    /// Smallest size fraction that still yields ~`points` on a frame of height `h`.
+    static func size(forPoints points: CGFloat, frameHeight h: CGFloat) -> Double {
+        guard h > 1 else { return 0.1 }
+        return max(0.04, Double(points / h))
+    }
     var bgARGB: UInt32 = 0
     var bgOpacity: Double = 1
     var bgPad: Double = 0.28

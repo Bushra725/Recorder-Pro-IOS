@@ -135,6 +135,7 @@ final class Engagement: ObservableObject {
                 .first(where: { $0.activationState == .foregroundActive }) as? UIWindowScene
         else { return }
         prefs.reviewRequested = true
+        AppAnalytics.ratePromptRequested()
         SKStoreReviewController.requestReview(in: scene)
     }
 

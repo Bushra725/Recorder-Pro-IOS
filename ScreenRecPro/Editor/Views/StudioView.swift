@@ -45,17 +45,18 @@ struct StudioView: View {
         .overlay {
             if let msg = vm.busyMessage { WorkingOverlay(message: msg, progress: vm.progress) }
         }
+        .analyticsToolScreen(screenName, screenClass: "StudioView", feature: AppAnalytics.feature(for: vm.mode))
         .task { await vm.load() }
         .onDisappear { vm.teardown() }
         .confirmationDialog(L("leave_editor_title"), isPresented: $confirmLeave, titleVisibility: .visible) {
-            Button(L("save_to_gallery")) { Task { await vm.export(); if vm.exportedURL != nil { showSaved = true } } }
-            Button(L("save_as_draft")) { vm.saveDraft(); vm.notice = L("draft_saved"); close() }
-            Button(L("discard"), role: .destructive) { vm.deleteDraft(); close() }
-            Button(L("cancel"), role: .cancel) {}
+            Button(L("save_to_gallery")) { AppAnalytics.tap("btn_leave_save"); Task { await vm.export(); if vm.exportedURL != nil { showSaved = true } } }
+            Button(L("save_as_draft")) { AppAnalytics.tap("btn_leave_draft"); vm.saveDraft(); vm.notice = L("draft_saved"); abandon("draft_saved"); close() }
+            Button(L("discard"), role: .destructive) { AppAnalytics.tap("btn_leave_discard"); vm.deleteDraft(); abandon("discarded"); close() }
+            Button(L("cancel"), role: .cancel) { AppAnalytics.tap("btn_leave_cancel") }
         } message: { Text(L("leave_editor_body")) }
         .alert(L("trim_saved_title"), isPresented: $showSaved) {
-            Button(L("play")) { playExported = vm.exportedURL }
-            Button(L("done"), role: .cancel) { close() }
+            Button(L("play")) { AppAnalytics.tap("btn_saved_play"); playExported = vm.exportedURL }
+            Button(L("done"), role: .cancel) { AppAnalytics.tap("btn_saved_done"); close() }
         } message: { Text(L("ios_export_saved_body")) }
         .fullScreenCover(item: Binding(get: { playExported.map(IdentifiedURL.init) },
                                        set: { playExported = $0?.url })) { item in
@@ -68,19 +69,36 @@ struct StudioView: View {
         Router.shared.closeFeature()
     }
 
+    private var screenName: String {
+        switch vm.mode {
+        case .edit: return AppAnalytics.Screen.videoEditor
+        case .ai: return AppAnalytics.Screen.aiEdit
+        case .captions: return AppAnalytics.Screen.captions
+        case .merge: return AppAnalytics.Screen.merge
+        case .facecam: return AppAnalytics.Screen.facecam
+        }
+    }
+
+    /// The funnel ends without an export: feature_complete(status = cancelled).
+    private func abandon(_ reason: String) {
+        AppAnalytics.featureComplete(AppAnalytics.feature(for: vm.mode), status: "cancelled", errorReason: reason)
+    }
+
     // MARK: - Top bar
 
     private var topBar: some View {
         HStack {
             Button {
-                if vm.isDirty { confirmLeave = true } else { close() }
+                AppAnalytics.tap("btn_close")
+                if vm.isDirty { confirmLeave = true } else { abandon("closed_without_export"); close() }
             } label: { Image(systemName: "xmark").font(.title3) }
             Spacer()
             Menu {
-                Button("720P") { vm.exportShortEdge = 720 }
-                Button("1080P") { vm.exportShortEdge = 1080 }
+                Button("720P") { AppAnalytics.selectContent(type: "chip", itemId: "chip_export_quality", value: "720p"); vm.exportShortEdge = 720 }
+                Button("1080P") { AppAnalytics.selectContent(type: "chip", itemId: "chip_export_quality", value: "1080p"); vm.exportShortEdge = 1080 }
                 Button(Store.shared.isPurchased ? "2K (1440P)" : "2K (1440P) — PRO") {
-                    if Store.shared.isPurchased { vm.exportShortEdge = 1440 } else { Router.shared.paywall = .quality }
+                    AppAnalytics.selectContent(type: "chip", itemId: "chip_export_quality", value: "1440p")
+                    if Store.shared.isPurchased { vm.exportShortEdge = 1440 } else { Router.shared.showPaywall(.quality, from: "gate_export_1440p") }
                 }
             } label: {
                 HStack(spacing: 4) { Text(vm.exportLabel); Image(systemName: "chevron.down").font(.caption) }
@@ -90,6 +108,7 @@ struct StudioView: View {
             }
             Spacer()
             Button {
+                AppAnalytics.tap("btn_export", value: vm.exportLabel.lowercased())
                 Task {
                     await vm.export()
                     if vm.exportedURL != nil { showSaved = true }
@@ -139,8 +158,9 @@ struct StudioView: View {
                 guard let id = vm.selectedTextID, let item = vm.state.texts.first(where: { $0.id == id }) else { return }
                 if vm.pinchBaseSize == nil { vm.pinchBaseSize = item.size }
                 let base = vm.pinchBaseSize ?? item.size
+                let minSize = TextItem.size(forPoints: 24, frameHeight: frame.height)
                 vm.updateText(id, staged: true) {
-                    $0.size = min(0.55, max(0.02, base * Double(scale)))
+                    $0.size = min(0.55, max(minSize, base * Double(scale)))
                 }
             }
             .onEnded { _ in
@@ -249,12 +269,13 @@ struct InlinePlayer: View {
         ZStack(alignment: .topLeading) {
             Color.black.ignoresSafeArea()
             VideoPlayer(player: player)
-            Button(action: onClose) {
+            Button(action: { AppAnalytics.tap("btn_close"); onClose() }) {
                 Image(systemName: "xmark").font(.title3).foregroundStyle(.white)
                     .padding(12).background(.black.opacity(0.4), in: Circle())
             }
             .padding()
         }
+        .analyticsScreen(AppAnalytics.Screen.exportPreview, screenClass: "InlinePlayer", entry: "export_done")
         .onAppear { player.replaceCurrentItem(with: AVPlayerItem(url: url)); player.play() }
         .onDisappear { player.pause() }
     }
@@ -283,35 +304,49 @@ private struct OverlayItemView: View {
 
     @State private var dragStart: CGPoint?
     @State private var handleBase: Double?
+    @State private var itemPinchBase: Double?
+
+    private var minSize: Double {
+        TextItem.size(forPoints: 24, frameHeight: frameSize.height)
+    }
 
     var body: some View {
         let selected = vm.selectedTextID == item.id
-        let image = TextRenderer.image(for: item, frameHeight: frameSize.height * UIScreen.main.scale)
-        let w = max(44, image.size.width / UIScreen.main.scale)
-        let h = max(44, image.size.height / UIScreen.main.scale)
+        let scale = UIScreen.main.scale
+        let image = TextRenderer.image(
+            for: item,
+            frameHeight: frameSize.height * scale,
+            frameWidth: frameSize.width * scale
+        )
+        let drawW = image.size.width / scale
+        let drawH = image.size.height / scale
+        let w = max(44, drawW)
+        let h = max(44, drawH)
         ZStack {
             Image(uiImage: image)
                 .resizable()
-                .frame(width: image.size.width / UIScreen.main.scale,
-                       height: image.size.height / UIScreen.main.scale)
+                .frame(width: drawW, height: drawH)
             if selected {
                 RoundedRectangle(cornerRadius: 4)
                     .stroke(Brand.accent, style: StrokeStyle(lineWidth: 1.5, dash: [5, 3]))
                     .frame(width: w + 8, height: h + 8)
+                    .allowsHitTesting(false)
                 Button { vm.deleteText(item.id) } label: {
                     Image(systemName: "xmark.circle.fill").font(.title3)
                         .foregroundStyle(.white, Brand.record)
                 }
-                .offset(x: w / 2 + 4, y: -h / 2 - 4)
+                .offset(x: w / 2 + 6, y: -h / 2 - 6)
+                // Corner handle: drag to enlarge text / sticker (must beat the move gesture).
                 Circle()
                     .fill(Color.white)
-                    .frame(width: 22, height: 22)
+                    .frame(width: 28, height: 28)
                     .overlay(Circle().stroke(Brand.primary, lineWidth: 2))
                     .overlay(Image(systemName: "arrow.up.left.and.arrow.down.right")
-                        .font(.system(size: 9, weight: .bold))
+                        .font(.system(size: 10, weight: .bold))
                         .foregroundStyle(Brand.primary))
-                    .offset(x: w / 2 + 4, y: h / 2 + 4)
-                    .gesture(DragGesture(minimumDistance: 0)
+                    .contentShape(Circle().scale(1.6))
+                    .offset(x: w / 2 + 6, y: h / 2 + 6)
+                    .highPriorityGesture(DragGesture(minimumDistance: 0)
                         .onChanged { g in
                             if handleBase == nil {
                                 handleBase = item.size
@@ -319,20 +354,19 @@ private struct OverlayItemView: View {
                             }
                             guard let base = handleBase else { return }
                             let delta = (g.translation.width + g.translation.height)
-                                / max(120, min(frameSize.width, frameSize.height) * 0.35)
-                            vm.updateText(item.id, staged: true) {
-                                $0.size = min(0.55, max(0.02, base * Double(1 + delta)))
-                            }
+                                / max(100, min(frameSize.width, frameSize.height) * 0.32)
+                            applySize(min(0.55, max(minSize, base * Double(1 + delta))))
                         }
                         .onEnded { _ in handleBase = nil; vm.commitStaged() })
             }
         }
-        .frame(width: w + 24, height: h + 24)
+        .frame(width: w + 28, height: h + 28)
         .contentShape(Rectangle())
         .rotationEffect(.degrees(item.rotation))
         .position(x: item.x * frameSize.width, y: item.y * frameSize.height)
-        .highPriorityGesture(
-            DragGesture(minimumDistance: 3)
+        // Move: normal priority so the scale handle can take over.
+        .gesture(
+            DragGesture(minimumDistance: 4)
                 .onChanged { g in
                     if dragStart == nil {
                         dragStart = CGPoint(x: item.x, y: item.y)
@@ -341,17 +375,39 @@ private struct OverlayItemView: View {
                             : item.kind == .caption ? .captions : .text
                     }
                     guard let s = dragStart else { return }
+                    let halfW = Double((drawW / 2) / max(1, frameSize.width))
+                    let halfH = Double((drawH / 2) / max(1, frameSize.height))
                     vm.updateText(item.id, staged: true) {
-                        $0.x = min(0.95, max(0.05, s.x + g.translation.width / frameSize.width))
-                        $0.y = min(0.95, max(0.05, s.y + g.translation.height / frameSize.height))
+                        $0.x = min(1 - halfW, max(halfW, s.x + g.translation.width / frameSize.width))
+                        $0.y = min(1 - halfH, max(halfH, s.y + g.translation.height / frameSize.height))
                     }
                 }
                 .onEnded { _ in dragStart = nil; vm.commitStaged() }
+        )
+        .simultaneousGesture(
+            MagnificationGesture()
+                .onChanged { scale in
+                    vm.selectedTextID = item.id
+                    if itemPinchBase == nil { itemPinchBase = item.size }
+                    let base = itemPinchBase ?? item.size
+                    applySize(min(0.55, max(minSize, base * Double(scale))))
+                }
+                .onEnded { _ in itemPinchBase = nil; vm.commitStaged() }
         )
         .onTapGesture {
             SoundFx.tick()
             vm.selectedTextID = item.id
             vm.panel = item.kind == .sticker ? .sticker : item.kind == .caption ? .captions : .text
+        }
+    }
+
+    private func applySize(_ newSize: Double) {
+        vm.updateText(item.id, staged: true) {
+            $0.size = newSize
+            // Keep the centre inside the frame as the glyph grows.
+            let half = max(0.05, min(0.45, newSize * 1.2))
+            $0.x = min(1 - half, max(half, $0.x))
+            $0.y = min(1 - half, max(half, $0.y))
         }
     }
 }

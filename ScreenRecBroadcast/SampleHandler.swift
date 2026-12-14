@@ -110,11 +110,34 @@ final class SampleHandler: RPBroadcastSampleHandler {
         heartbeat = timer
 
         if d.bool(forKey: SharedKeys.shakeToStop) { startShakeDetection() }
+        let pressure = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
+        pressure.setEventHandler { [weak self] in
+            self?.queueExtensionAnalytics(
+                name: "extension_memory_warning",
+                ["elapsed_ms": Int(LiveClock.elapsed() * 1000)]
+            )
+        }
+        pressure.resume()
         DarwinEvent.started.post()
     }
 
     override func broadcastPaused() { setPaused(true) }
     override func broadcastResumed() { setPaused(false) }
+
+    /// Queue a GA4 event for the host app (extensions cannot talk to Firebase Analytics).
+    private func queueExtensionAnalytics(name: String, _ params: [String: Any] = [:]) {
+        let d = AppGroup.defaults
+        var list = (try? JSONSerialization.jsonObject(
+            with: (d.string(forKey: SharedKeys.pendingAnalytics) ?? "[]").data(using: .utf8) ?? Data()
+        ) as? [[String: Any]]) ?? []
+        var event = params
+        event["name"] = name
+        list.append(event)
+        if let data = try? JSONSerialization.data(withJSONObject: list),
+           let raw = String(data: data, encoding: .utf8) {
+            d.set(raw, forKey: SharedKeys.pendingAnalytics)
+        }
+    }
 
     override func broadcastFinished() {
         // Stopped from the red status pill or Control Center. The process may be
@@ -315,6 +338,13 @@ final class SampleHandler: RPBroadcastSampleHandler {
         }
         guard !exitRequested else { return }
         exitRequested = true
+        queueExtensionAnalytics(
+            name: "extension_terminated",
+            [
+                "reason": limitHit ? "timer" : "user_stop",
+                "elapsed_ms": Int(LiveClock.elapsed() * 1000)
+            ]
+        )
         queue.async {
             self.finalize {
                 DispatchQueue.main.async {

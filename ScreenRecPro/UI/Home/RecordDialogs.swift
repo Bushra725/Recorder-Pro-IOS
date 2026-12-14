@@ -124,13 +124,18 @@ struct AudioChoiceSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .alert(L("mic_denied_title"), isPresented: $micDenied) {
                 Button(L("open_settings")) {
+                    AppAnalytics.permission(type: "microphone", status: "settings_redirect",
+                                            feature: AppAnalytics.Feature.recording, trigger: "rationale_popup",
+                                            popup: "settings_redirect_popup")
+                    AdsManager.shared.suppressAppOpenBriefly()
                     UIApplication.shared.open(URL(string: UIApplication.openSettingsURLString)!)
                 }
                 Button(L("record_muted")) {
+                    AppAnalytics.tap("btn_record_muted", feature: AppAnalytics.Feature.recording)
                     prefs.audioSource = Prefs.audioMute
                     onConfirmed()
                 }
-                Button(L("cancel"), role: .cancel) {}
+                Button(L("cancel"), role: .cancel) { AppAnalytics.tap("btn_cancel", feature: AppAnalytics.Feature.recording) }
             } message: { Text(L("ios_mic_denied_body")) }
         }
     }
@@ -144,6 +149,7 @@ struct AudioChoiceSheet: View {
         return Button {
             SoundFx.tick()
             prefs.audioSource = value
+            AppAnalytics.recordAudioChoice(value)
         } label: {
             HStack(spacing: 14) {
                 Image(systemName: icon)
@@ -167,11 +173,19 @@ struct AudioChoiceSheet: View {
     private func confirm() {
         guard needsMic else { onConfirmed(); return }
         switch AVAudioSession.sharedInstance().recordPermission {
-        case .granted: onConfirmed()
-        case .denied: micDenied = true
+        case .granted:
+            onConfirmed()
+        case .denied:
+            AppAnalytics.permission(type: "microphone", status: "permanently_denied",
+                                    feature: AppAnalytics.Feature.recording, trigger: "feature_click",
+                                    popup: "custom_rationale")
+            micDenied = true
         default:
+            AppAnalytics.permission(type: "microphone", status: "prompt_shown",
+                                    feature: AppAnalytics.Feature.recording, trigger: "feature_click")
             AVAudioSession.sharedInstance().requestRecordPermission { granted in
                 DispatchQueue.main.async {
+                    AppAnalytics.permissionResult(permission: "microphone", granted: granted)
                     if granted { onConfirmed() } else { micDenied = true }
                 }
             }

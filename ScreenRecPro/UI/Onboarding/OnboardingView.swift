@@ -9,7 +9,13 @@ struct OnboardingView: View {
 
     @State private var page = 0
     @State private var showLanguages = false
+    @State private var pageEnteredAt = Date()
+    @State private var startedAt = Date()
+    @State private var lastAction = "swiped"
     @ObservedObject private var localizer = Localizer.shared
+
+    /// `onboarding_step.step_name` per panel (sheet vocabulary).
+    private let stepNames = ["language_select", "feature_intro_1", "feature_intro_2", "feature_intro_3"]
 
     private struct Page {
         let icon: String
@@ -30,14 +36,19 @@ struct OnboardingView: View {
             VStack(spacing: 0) {
                 HStack {
                     if page == 0 {
-                        Button { showLanguages = true } label: {
+                        Button { AppAnalytics.tap("btn_onboarding_language"); showLanguages = true } label: {
                             Label(localizer.current.nativeName, systemImage: "globe")
                                 .font(.subheadline.weight(.semibold))
                         }
                     }
                     Spacer()
                     if page < pages.count - 1 {
-                        Button(L("skip")) { finish() }
+                        Button(L("skip")) {
+                            AppAnalytics.tap("btn_skip", value: "\(page + 1)")
+                            AppAnalytics.onboardingStep(step: page + 1, name: stepNames[page], action: "skipped",
+                                                        timeSpentSec: Int(Date().timeIntervalSince(pageEnteredAt)))
+                            finish(skipped: true)
+                        }
                             .foregroundStyle(Brand.textMuted)
                     }
                 }
@@ -65,14 +76,45 @@ struct OnboardingView: View {
 
                 Button(page == pages.count - 1 ? L("get_started") : L("next")) {
                     SoundFx.tick()
-                    if page < pages.count - 1 { page += 1 } else { finish() }
+                    lastAction = "next_clicked"
+                    if page < pages.count - 1 {
+                        AppAnalytics.tap("btn_next", value: "\(page + 1)")
+                        page += 1
+                    } else {
+                        AppAnalytics.tap("btn_get_started")
+                        AppAnalytics.onboardingStep(step: page + 1, name: stepNames[page], action: "next_clicked",
+                                                    timeSpentSec: Int(Date().timeIntervalSince(pageEnteredAt)))
+                        finish(skipped: false)
+                    }
                 }
                 .buttonStyle(PrimaryButtonStyle())
                 .padding(.horizontal, 24)
                 .padding(.bottom, 24)
             }
         }
-        .sheet(isPresented: $showLanguages) { LanguagePicker() }
+        .sheet(isPresented: $showLanguages) {
+            LanguagePicker()
+                .analyticsScreen(AppAnalytics.Screen.language, screenClass: "LanguagePicker", entry: "onboarding")
+        }
+        .analyticsScreen(AppAnalytics.Screen.onboarding, screenClass: "OnboardingView", entry: "cold_launch",
+                         exit: { "auto" }, onEnter: {
+            // Sequence: screen_view(onboarding_screen) → tutorial_begin → onboarding_step(1, viewed)
+            startedAt = Date()
+            pageEnteredAt = Date()
+            AppAnalytics.tutorialBegin(type: "first_launch_intro")
+            AppAnalytics.onboardingStep(step: 1, name: stepNames[0], action: "viewed", timeSpentSec: 0)
+        })
+        .onChange(of: page) { newPage in
+            // Leaving the previous panel (Next tap or swipe) …
+            let previous = max(0, min(stepNames.count - 1, newPage > 0 ? newPage - 1 : newPage + 1))
+            AppAnalytics.onboardingStep(step: previous + 1, name: stepNames[previous], action: lastAction,
+                                        timeSpentSec: Int(Date().timeIntervalSince(pageEnteredAt)))
+            lastAction = "swiped"
+            pageEnteredAt = Date()
+            // … and viewing the new one.
+            AppAnalytics.onboardingStep(step: newPage + 1, name: stepNames[min(newPage, stepNames.count - 1)],
+                                        action: "viewed", timeSpentSec: 0)
+        }
     }
 
     private func pageView(_ p: Page) -> some View {
@@ -98,10 +140,12 @@ struct OnboardingView: View {
             Spacer()
         }
         .contentShape(Rectangle())
-        .onTapGesture { if page < pages.count - 1 { page += 1 } }
+        .onTapGesture { if page < pages.count - 1 { lastAction = "next_clicked"; page += 1 } }
     }
 
-    private func finish() {
+    private func finish(skipped: Bool = false) {
+        AppAnalytics.tutorialComplete(type: skipped ? "skipped_early" : "completed_all_steps",
+                                      totalSec: Int(Date().timeIntervalSince(startedAt)))
         Prefs.shared.onboardingDone = true
         onDone()
     }
@@ -139,6 +183,7 @@ struct LanguagePicker: View {
         Button {
             SoundFx.tick()
             localizer.set(tag)
+            AppAnalytics.languageChanged(tag)
             dismiss()
         } label: {
             HStack {

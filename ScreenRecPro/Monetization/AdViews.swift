@@ -2,30 +2,38 @@ import GoogleMobileAds
 import SwiftUI
 import UIKit
 
-/// Anchored adaptive banner. Collapses to zero height for PRO users or when
-/// no ad was served, so the layout never keeps an empty grey strip.
+/// Anchored adaptive banner. Collapses to zero height for PRO users, when the
+/// Remote Config kill switch is off, or when no ad was served, so the layout
+/// never keeps an empty grey strip. Failed loads retry with exponential
+/// back-off (Remote Config `ad_retry_*`), so a slow first request at launch no
+/// longer leaves the strip empty for the whole session.
 struct AdBanner: View {
     enum Slot { case home, editor }
     var slot: Slot = .home
 
     @ObservedObject private var ads = AdsManager.shared
     @ObservedObject private var store = Store.shared
+    @ObservedObject private var rc = RemoteConfigManager.shared
     @State private var loaded = false
+
+    private var enabled: Bool { ads.sdkReady && !store.hasPro && rc.bannerEnabled }
 
     var body: some View {
         GeometryReader { geo in
-            if ads.sdkReady && !store.hasPro {
+            if enabled {
                 BannerContainer(unitID: slot == .home ? AdConfig.banner1 : AdConfig.banner2,
+                                placement: slot == .home ? "home_bottom_banner" : "editor_bottom_banner",
                                 width: geo.size.width, loaded: $loaded)
             }
         }
-        .frame(height: ads.sdkReady && !store.hasPro && loaded ? 60 : 0)
+        .frame(height: enabled && loaded ? 60 : 0)
         .clipped()
     }
 }
 
 private struct BannerContainer: UIViewRepresentable {
     let unitID: String
+    let placement: String
     let width: CGFloat
     @Binding var loaded: Bool
 
@@ -35,16 +43,19 @@ private struct BannerContainer: UIViewRepresentable {
         let banner = BannerView(adSize: currentOrientationAnchoredAdaptiveBanner(width: max(320, width)))
         banner.adUnitID = unitID
         banner.delegate = context.coordinator
+        context.coordinator.unitID = unitID
+        context.coordinator.placement = placement
+        context.coordinator.banner = banner
         banner.rootViewController = UIApplication.topViewController()
-        banner.paidEventHandler = { value in
+        banner.paidEventHandler = { [weak banner] value in
             AdjustTracker.paid(
                 value: value,
                 format: "banner",
                 unitId: unitID,
-                network: banner.responseInfo.loadedAdNetworkResponseInfo?.adNetworkClassName
+                network: banner?.responseInfo.loadedAdNetworkResponseInfo?.adNetworkClassName
             )
         }
-        banner.load(Request())
+        context.coordinator.request()
         return banner
     }
 
@@ -52,57 +63,141 @@ private struct BannerContainer: UIViewRepresentable {
         if uiView.rootViewController == nil { uiView.rootViewController = UIApplication.topViewController() }
     }
 
+    static func dismantleUIView(_ uiView: BannerView, coordinator: Coordinator) {
+        coordinator.cancelRetry()
+        uiView.delegate = nil
+    }
+
     final class Coordinator: NSObject, BannerViewDelegate {
         var loaded: Binding<Bool>
+        var unitID = ""
+        var placement = ""
+        weak var banner: BannerView?
+        private var requestedAt = Date()
+        private var attempts = 0
+        private var retry: DispatchWorkItem?
+
         init(loaded: Binding<Bool>) { self.loaded = loaded }
-        func bannerViewDidReceiveAd(_ bannerView: BannerView) { loaded.wrappedValue = true }
+
+        func request() {
+            guard let banner else { return }
+            requestedAt = Date()
+            AppAnalytics.ad(status: "requested", format: "banner", placement: placement, unitId: unitID)
+            banner.load(Request())
+        }
+
+        func cancelRetry() {
+            retry?.cancel()
+            retry = nil
+        }
+
+        private func scheduleRetry() {
+            cancelRetry()
+            attempts += 1
+            let attempt = attempts
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let delay = RemoteConfigManager.shared.retryDelay(attempt: attempt)
+                let work = DispatchWorkItem { [weak self] in
+                    guard let self, self.banner != nil else { return }
+                    Task { @MainActor in
+                        guard !Prefs.shared.hasProAccess, RemoteConfigManager.shared.bannerEnabled else { return }
+                        self.request()
+                    }
+                }
+                self.retry = work
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+            }
+        }
+
+        func bannerViewDidReceiveAd(_ bannerView: BannerView) {
+            attempts = 0
+            loaded.wrappedValue = true
+            let ms = Int(Date().timeIntervalSince(requestedAt) * 1000)
+            let network = bannerView.responseInfo.loadedAdNetworkResponseInfo?.adNetworkClassName
+            AppAnalytics.ad(status: "loaded", format: "banner", placement: placement, unitId: unitID,
+                            network: network, elapsedMs: ms)
+            AppAnalytics.ad(status: "shown", format: "banner", placement: placement, unitId: unitID, network: network)
+        }
+
         func bannerView(_ bannerView: BannerView, didFailToReceiveAdWithError error: Error) {
             loaded.wrappedValue = false
+            let ms = Int(Date().timeIntervalSince(requestedAt) * 1000)
+            AppAnalytics.ad(status: "load_failed", format: "banner", placement: placement, unitId: unitID,
+                            errorCode: "gad_\((error as NSError).code)", elapsedMs: ms)
+            scheduleRetry()
+        }
+
+        func bannerViewDidRecordImpression(_ bannerView: BannerView) {
+            AppAnalytics.ad(status: "impression", format: "banner", placement: placement, unitId: unitID,
+                            network: bannerView.responseInfo.loadedAdNetworkResponseInfo?.adNetworkClassName)
+        }
+
+        func bannerViewDidRecordClick(_ bannerView: BannerView) {
+            AppAnalytics.ad(status: "clicked", format: "banner", placement: placement, unitId: unitID,
+                            network: bannerView.responseInfo.loadedAdNetworkResponseInfo?.adNetworkClassName)
         }
     }
 }
 
-/// Native ad card (Settings tab), the counterpart of Android's NativeAdCard.
+/// Native ad card (Settings tab only). Pass `active: false` when Settings is
+/// off-screen so we never keep a live GADMediaView around for Edit tools.
 struct NativeAdCard: View {
+    var active: Bool = true
     @ObservedObject private var ads = AdsManager.shared
     @ObservedObject private var store = Store.shared
+    @ObservedObject private var rc = RemoteConfigManager.shared
     @State private var ad: NativeAd?
     @State private var loader: NativeLoader?
 
     var body: some View {
         Group {
-            if let ad, !store.hasPro {
+            if active, let ad, !store.hasPro, rc.nativeEnabled {
                 NativeAdViewRep(ad: ad)
                     .frame(maxWidth: .infinity)
                     .frame(height: 300)
                     .card()
+                    .accessibilityIdentifier("srp.nativeAd.host")
             }
         }
-        .onAppear(perform: load)
-        .onDisappear {
-            // Drop the creative so GADMediaView cannot linger on the window
-            // after leaving Settings (it was floating over Edit pickers).
-            ad = nil
-            loader = nil
+        .onAppear {
+            if active { load() }
         }
-        .onChange(of: ads.sdkReady) { _ in load() }
+        .onDisappear { tearDown() }
+        .onChange(of: active) { isActive in
+            if isActive { load() } else { tearDown(); AdsManager.shared.purgeOrphanedAdViews() }
+        }
+        .onChange(of: ads.sdkReady) { _ in if active { load() } }
+        .onChange(of: rc.revision) { _ in if active { load() } }
     }
 
     private func load() {
-        guard ads.sdkReady, !store.hasPro, ad == nil, loader == nil else { return }
+        guard active, ads.sdkReady, !store.hasPro, rc.nativeEnabled, ad == nil, loader == nil else { return }
         let l = NativeLoader { self.ad = $0 }
         loader = l
         l.load()
     }
+
+    private func tearDown() {
+        loader?.cancel()
+        ad = nil
+        loader = nil
+    }
 }
 
-final class NativeLoader: NSObject, NativeAdLoaderDelegate {
+final class NativeLoader: NSObject, NativeAdLoaderDelegate, NativeAdDelegate {
     private var adLoader: AdLoader?
     private let onAd: (NativeAd) -> Void
+    private var requestedAt = Date()
+    private var attempts = 0
+    private var retry: DispatchWorkItem?
+    private static let placement = "settings_native_card"
 
     init(onAd: @escaping (NativeAd) -> Void) { self.onAd = onAd }
 
     func load() {
+        requestedAt = Date()
+        AppAnalytics.ad(status: "requested", format: "native", placement: Self.placement, unitId: AdConfig.native)
         let loader = AdLoader(adUnitID: AdConfig.native,
                               rootViewController: UIApplication.topViewController(),
                               adTypes: [.native], options: nil)
@@ -111,19 +206,56 @@ final class NativeLoader: NSObject, NativeAdLoaderDelegate {
         loader.load(Request())
     }
 
+    func cancel() {
+        retry?.cancel()
+        retry = nil
+        adLoader = nil
+    }
+
     func adLoader(_ adLoader: AdLoader, didReceive nativeAd: NativeAd) {
+        attempts = 0
+        let ms = Int(Date().timeIntervalSince(requestedAt) * 1000)
+        let network = nativeAd.responseInfo.loadedAdNetworkResponseInfo?.adNetworkClassName
+        AppAnalytics.ad(status: "loaded", format: "native", placement: Self.placement, unitId: AdConfig.native,
+                        network: network, elapsedMs: ms)
+        AppAnalytics.ad(status: "shown", format: "native", placement: Self.placement, unitId: AdConfig.native, network: network)
+        nativeAd.delegate = self
         nativeAd.paidEventHandler = { value in
-            AdjustTracker.paid(
-                value: value,
-                format: "native",
-                unitId: AdConfig.native,
-                network: nativeAd.responseInfo.loadedAdNetworkResponseInfo?.adNetworkClassName
-            )
+            AdjustTracker.paid(value: value, format: "native", unitId: AdConfig.native, network: network)
         }
         DispatchQueue.main.async { self.onAd(nativeAd) }
     }
 
-    func adLoader(_ adLoader: AdLoader, didFailToReceiveAdWithError error: Error) {}
+    func adLoader(_ adLoader: AdLoader, didFailToReceiveAdWithError error: Error) {
+        let ms = Int(Date().timeIntervalSince(requestedAt) * 1000)
+        AppAnalytics.ad(status: "load_failed", format: "native", placement: Self.placement, unitId: AdConfig.native,
+                        errorCode: "gad_\((error as NSError).code)", elapsedMs: ms)
+        attempts += 1
+        let attempt = attempts
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let delay = RemoteConfigManager.shared.retryDelay(attempt: attempt)
+            let work = DispatchWorkItem { [weak self] in
+                guard let self else { return }
+                Task { @MainActor in
+                    guard !Prefs.shared.hasProAccess, RemoteConfigManager.shared.nativeEnabled else { return }
+                    self.load()
+                }
+            }
+            self.retry = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+        }
+    }
+
+    func nativeAdDidRecordImpression(_ nativeAd: NativeAd) {
+        AppAnalytics.ad(status: "impression", format: "native", placement: Self.placement, unitId: AdConfig.native,
+                        network: nativeAd.responseInfo.loadedAdNetworkResponseInfo?.adNetworkClassName)
+    }
+
+    func nativeAdDidRecordClick(_ nativeAd: NativeAd) {
+        AppAnalytics.ad(status: "clicked", format: "native", placement: Self.placement, unitId: AdConfig.native,
+                        network: nativeAd.responseInfo.loadedAdNetworkResponseInfo?.adNetworkClassName)
+    }
 }
 
 private struct NativeAdViewRep: UIViewRepresentable {
@@ -132,6 +264,8 @@ private struct NativeAdViewRep: UIViewRepresentable {
     func makeUIView(context: Context) -> NativeAdView {
         let view = NativeAdView()
         view.backgroundColor = .clear
+        view.accessibilityIdentifier = "srp.nativeAd.host"
+        view.clipsToBounds = true
 
         let badge = UILabel()
         badge.text = "Ad"
@@ -217,6 +351,14 @@ private struct NativeAdViewRep: UIViewRepresentable {
     static func dismantleUIView(_ view: NativeAdView, coordinator: ()) {
         view.nativeAd = nil
         view.mediaView?.mediaContent = nil
+        view.mediaView?.removeFromSuperview()
+        view.subviews.forEach { sub in
+            if sub is MediaView {
+                (sub as? MediaView)?.mediaContent = nil
+                sub.removeFromSuperview()
+            }
+        }
         view.removeFromSuperview()
+        AdsManager.shared.purgeOrphanedAdViews()
     }
 }

@@ -1,40 +1,116 @@
 # Production readiness — ScreenRec Pro iOS
 
-## Integration audit
+## Integration audit (updated 2026-12-14)
 
 | Integration | Status | Notes |
 |---|---|---|
 | Firebase Core | Ready | `FirebaseApp.configure()` in `AppDelegate`; `GoogleService-Info.plist` for project `yourmob-screen-recorder-ios`, bundle `com.ol.mob.screen.recorder.app` |
 | Crashlytics | Ready | SDK linked, collection enabled, dSYM upload run script present; debug Settings row to test a crash |
-| Analytics | Ready | Purchase events logged via Firebase Analytics |
-| Remote Config | Ready | `RemoteConfigManager` — defaults match current product behaviour; create matching keys in Firebase Console |
+| Analytics (GA4) | Ready | Sheet taxonomy — see **GA4 events** below. `FirebaseAutomaticScreenReportingEnabled = NO` (screen_view is logged manually with the sheet's parameters) |
+| Remote Config | Ready | `RemoteConfigManager` — every ad knob (cool-down, caps, per-format kill switches) is read from RC; real-time update listener; defaults match shipped behaviour |
+| Cloud Messaging (push) | Ready | `PushManager` — APNs registration, FCM token, topics `all_users` / `ios_users`, foreground banners, tap → deep link. **Upload your APNs key in Firebase Console › Project settings › Cloud Messaging** |
+| In-App Messaging | Ready | `FirebaseInAppMessaging` linked, display delegate logs impressions/clicks to GA4 |
 | Adjust MMP | Ready | Same tokens as Android (`c33a9frama68` + events). Add an **iOS platform** under that Adjust app (or replace the token) |
+| Google Mobile Ads | Ready | **Pinned to exactly 13.13.0** (SPM `exactVersion`) |
+| UMP consent + ATT | Ready | UMP → ATT → SDK start; retried on every foreground until done; **Privacy options** row in Settings when UMP requires it |
 | AdMob app ID | Ready | `ca-app-pub-9297250663056879~9981107737` in `Info.plist` + `AdConfig` |
 | AdMob unit IDs | Ready | Live iOS units in `#else` of `AdConfig`; Debug always uses Google sample units |
+| Support e-mail | Ready | `hello@theoccess.com` (`AppConfig.supportEmail`, unchanged) |
 | App Store numeric ID | **Missing** | Set `AppConfig.appStoreID` once App Store Connect creates the app record |
 
-## Remote Config keys (create in Firebase Console)
+## Remote Config keys (create in Firebase Console › Remote Config)
 
-| Key | Type | Default |
+All keys are read by `RemoteConfigManager`; defaults below ship in the app.
+
+| Key | Type | Default | Used by |
+|---|---|---|---|
+| `ads_enabled` | Boolean | `true` | Global kill switch — every format |
+| `app_open_enabled` | Boolean | `true` | App-open ad |
+| `banner_enabled` | Boolean | `true` | Home + editor banners |
+| `native_enabled` | Boolean | `true` | Settings native card |
+| `interstitial_enabled` | Boolean | `true` | Return interstitials |
+| `rewarded_enabled` | Boolean | `true` | Rewarded video (paywall) |
+| `rewarded_interstitial_enabled` | Boolean | `true` | Rewarded interstitial fallback |
+| `interstitial_exit_interval` | Number | `2` | Interstitial on every N-th feature exit |
+| `interstitial_cooldown_seconds` | Number | `30` | **Cool-down timer** between interstitials |
+| `interstitial_max_per_session` | Number | `0` | Per-session cap (0 = unlimited) |
+| `interstitial_first_show_delay_seconds` | Number | `0` | No interstitial before N s after launch |
+| `app_open_cooldown_seconds` | Number | `8` | Minimum gap between any two full-screen ads |
+| `app_open_max_age_hours` | Number | `4` | Discard app-open ads older than this |
+| `app_open_show_on_launch` | Boolean | `true` | App-open on cold start (resume always allowed) |
+| `ad_retry_base_seconds` | Number | `5` | Load-retry back-off base (5, 10, 20 … s) |
+| `ad_retry_max_seconds` | Number | `300` | Load-retry back-off cap |
+| `banner_refresh_seconds` | Number | `0` | Reserved (0 = AdMob console refresh setting) |
+| `reward_ads_needed` | Number | `3` | Rewarded videos per unlock |
+| `reward_unlock_hours` | Number | `24` | Hours of PRO per unlock |
+| `min_app_version` | String | `1.0.0` | Force-update floor |
+| `paywall_soft_prompt` | Boolean | `true` | Reserved |
+| `push_prompt_delay_seconds` | Number | `20` | Delay before the notification permission prompt on home |
+
+### Google Mobile Ads
+- SPM: `https://github.com/googleads/swift-package-manager-google-mobile-ads.git` — **exact 13.13.0**
+- UMP: `https://github.com/googleads/swift-package-manager-google-user-messaging-platform.git` ≥ 3.0
+- In Xcode: File → Packages → Resolve Package Versions after pull
+
+### Ads policy / invalid-traffic hygiene (as implemented)
+- No ad request before UMP consent + ATT; SDK starts once, retried on foreground if interrupted.
+- Full-screen ads only from a user action (feature exit, paywall button) or app resume; never while recording.
+- Failed loads retry with exponential back-off from RC (never tight loops) — banner, native, interstitial, rewarded, app-open.
+- Debug builds use Google test units; release uses the live IDs above.
+- Native card shows the "Ad" badge, AdChoices is rendered by the SDK; CTA tap handled by the SDK.
+
+## Push notifications — console steps
+1. Apple Developer: enable **Push Notifications** capability for `com.ol.mob.screen.recorder.app` (entitlement `aps-environment` is in `ScreenRecPro.entitlements`; Xcode switches it to `production` on App Store export).
+2. Firebase Console › Project settings › Cloud Messaging › **APNs Authentication Key** — upload your `.p8` key (Key ID + Team ID).
+3. Test: Firebase Console › Messaging › New campaign → target topic `ios_users`.
+4. Deep links in the payload: custom data `deep_link = screenrecpro://paywall | record | edit | settings`.
+5. In-App Messaging campaigns trigger on GA4 events (e.g. `feature_complete`, `screen_view`); action URLs use the same `screenrecpro://` scheme.
+
+## GA4 / Firebase Analytics
+
+Implementation: `ScreenRecPro/Analytics/AppAnalytics.swift` (events), `ScreenTracker.swift` (screen stack + breadcrumbs), wired across onboarding, home, recording, media, every editor, ads, paywall and settings.
+
+### Events (product analytics sheet)
+
+| Event | Parameters | Fired |
 |---|---|---|
-| `ads_enabled` | Boolean | `true` |
-| `app_open_enabled` | Boolean | `true` |
-| `interstitial_exit_interval` | Number | `2` |
-| `reward_ads_needed` | Number | `3` |
-| `reward_unlock_hours` | Number | `24` |
-| `min_app_version` | String | `1.0.0` |
-| `paywall_soft_prompt` | Boolean | `true` |
+| `screen_view` | screen_name, screen_class, previous_screen, entry_method, feature_category | every main screen and sub-screen / sheet on appear (and on return from a covering screen with `entry_method = back_button`, on app resume with `app_resume`) |
+| `screen_exit` | screen_name, exit_type (`back_pressed`, `app_minimized`, `task_abandoned`, `auto`), time_spent_sec, last_action | on disappear / background |
+| `select_content` | content_type (button, bottom_tab, toggle, chip, card, menu_item, tool, push_notification, in_app_message), item_id, screen_name, feature_category, selection_value | every UI interaction |
+| `feature_start` | feature_category, source_screen | opening a tool (Router) / starting a recording / screenshot |
+| `feature_step_progress` | feature_category, step_number, step_name (+ capture settings on `recording_started`) | file_selected → processing_started / record_requested → broadcast_picker_shown → recording_started |
+| `feature_complete` | feature_category, status, duration_sec, error_reason, data_size_mb, output_action, data_types, item_count | export saved / recording saved / cancelled / failed |
+| `custom_ads` | placement, ad_status, ad_format, screen_name, feature_category, ad_network, error_code (+ ad_unit, elapsed_ms) | requested, loaded, load_failed, shown, impression, not_ready, show_failed, clicked, dismissed, reward_earned, skipped_* |
+| `permission_event` | permission_type, permission_status, screen_name, feature_category, trigger_source, request_attempt, popup_type | ATT, UMP consent, microphone, camera, photos (storage_media), notifications |
+| `tutorial_begin` | onboarding_type | first onboarding panel |
+| `onboarding_step` | step_number, step_name, user_action, time_spent_sec | each panel viewed / next / swiped / skipped |
+| `tutorial_complete` | completion_type, total_time_sec | finish or skip |
+| `view_promotion` | promotion_name, creative_slot | paywall opened |
+| `begin_checkout` | item_id, value, currency (+ items) | Subscribe tapped |
+| `purchase` | transaction_id, item_id, value, currency (+ items) | verified StoreKit transaction |
+| `subscription_event` | sub_status (trial_started, checkout_cancelled, payment_failed, pending, restored, expired, auto_renew_off), plan_id, offer_type, screen_name, billing_error_code | billing lifecycle + rewarded unlock |
+| `app_error` | error_category, error_code, error_message, screen_name, feature_category, trigger_action, previous_screen, previous_action, network_status, is_fatal | recording / export / storage / billing / ads / push errors (breadcrumbs from `ScreenTracker`) |
+
+User properties: `subscription_tier` (free, trial_active, pro_monthly, pro_yearly, pro_lifetime), `is_paying_user` (true/false) — set after every billing sync, trial start, expiry and restore.
+
+`feature_category` values: `screen_recording`, `screenshot`, `video_editor`, `ai_edit`, `auto_captions`, `video_merge`, `video_trim`, `video_compress`, `video_to_gif`, `photo_editor`, `brush`, `facecam`, `file_transfer`, `subscription`, `ads`, `general_navigation`.
+
+### GA4 Admin › Custom definitions
+Metrics: `time_spent_sec`, `duration_sec`, `data_size_mb`, `item_count`, `step_number`, `total_time_sec`, `request_attempt`, `elapsed_ms`, `resolution`, `fps`
+
+Dimensions: `screen_name`, `previous_screen`, `entry_method`, `feature_category`, `exit_type`, `last_action`, `content_type`, `item_id`, `selection_value`, `source_screen`, `step_name`, `status`, `error_reason`, `output_action`, `data_types`, `placement`, `ad_status`, `ad_format`, `ad_network`, `error_code`, `ad_unit`, `permission_type`, `permission_status`, `trigger_source`, `popup_type`, `onboarding_type`, `user_action`, `completion_type`, `sub_status`, `plan_id`, `offer_type`, `billing_error_code`, `error_category`, `error_message`, `trigger_action`, `previous_action`, `network_status`, `is_fatal`
 
 ## Before Archive / App Store submit
 
 1. Paste Apple ID into `AppConfig.appStoreID`.
 2. Confirm Adjust dashboard has the iOS app / platform for token `c33a9frama68` (or update `AdjustConfigTokens.appToken`).
-3. In Firebase Console for `yourmob-screen-recorder-ios`: enable Crashlytics, Analytics, Remote Config; publish the keys above.
+3. In Firebase Console for `yourmob-screen-recorder-ios`: enable Crashlytics, Analytics, Remote Config (publish the keys above), Cloud Messaging (APNs key), In-App Messaging.
 4. App Store Connect: create IAP products with the IDs in `ProductID`.
-5. AdMob: link the iOS app to its App Store listing; publish GDPR message (UMP); refresh `SKAdNetworkItems` from Google if needed.
-6. Archive a **Release** build on a Mac with Xcode 16+ (this zip was not compiled on Windows).
-7. Upload dSYMs (Crashlytics run script does this when archiving with network).
+5. AdMob: link the iOS app to its App Store listing; publish GDPR + US-states messages (UMP); refresh `SKAdNetworkItems` from Google if needed.
+6. Xcode: Signing & Capabilities → add **Push Notifications** and **Background Modes › Remote notifications** (already in Info.plist / entitlements; the capability must also be on the App ID).
+7. Archive a **Release** build on a Mac with Xcode 16+ (this zip was not compiled on Windows).
+8. Upload dSYMs (Crashlytics run script does this when archiving with network).
 
 ## Open in Xcode
 
-Open `ScreenRecPro.xcodeproj`. First resolve packages (Firebase, Google Mobile Ads, UMP, Adjust). Sign all three targets with your Team.
+Open `ScreenRecPro.xcodeproj`. First resolve packages (Firebase incl. Messaging + InAppMessaging, Google Mobile Ads 13.13.0, UMP, Adjust). Sign all three targets with your Team.

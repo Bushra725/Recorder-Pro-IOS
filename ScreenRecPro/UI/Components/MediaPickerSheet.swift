@@ -94,8 +94,14 @@ struct MediaPickerSheet: View {
                 Task { await importFromPhotos(items) }
             }
         }
-        .background(Brand.background)
-        .onAppear { AdsManager.shared.suppressAppOpenBriefly(120) }
+        .background(Brand.background.ignoresSafeArea())
+        .modifier(OpaqueSheetBackground())
+        .onAppear {
+            AdsManager.shared.suppressAppOpenBriefly(120)
+            // Tear down any Settings native MediaView that escaped onto the window
+            // (BMI / Test mode / OPEN overlay over this picker).
+            AdsManager.shared.purgeOrphanedAdViews()
+        }
     }
 
     private var title: String {
@@ -129,7 +135,13 @@ struct MediaPickerSheet: View {
             .onTapGesture {
                 SoundFx.tick()
                 if purpose.multi {
-                    if let index { selected.remove(at: index) } else { selected.append(item.url) }
+                    if let index {
+                        selected.remove(at: index)
+                    } else {
+                        selected.append(item.url)
+                        // Merge: leave as soon as two clips are picked (same as Done).
+                        if purpose == .merge, selected.count >= 2 { finish(selected) }
+                    }
                 } else {
                     finish([item.url])
                 }
@@ -172,27 +184,44 @@ struct MediaPickerSheet: View {
 
     private func importFromPhotos(_ items: [PhotosPickerItem]) async {
         loading = true
-        var urls: [URL] = []
-        for item in items {
-            if item.supportedContentTypes.contains(where: { $0.conforms(to: .movie) }),
-               let movie = try? await item.loadTransferable(type: PickedMovie.self) {
-                urls.append(movie.url)
-            } else if let data = try? await item.loadTransferable(type: Data.self) {
-                let isPNG = item.supportedContentTypes.contains { $0.conforms(to: .png) }
-                let url = MediaLibrary.tempURL(ext: isPNG ? "png" : "jpg")
-                if isPNG {
-                    try? data.write(to: url)
-                } else if let img = UIImage(data: data), let jpg = img.jpegData(compressionQuality: 0.95) {
-                    try? jpg.write(to: url)
+        // Import in parallel — sequential movie copies were keeping Merge on this screen for seconds.
+        let urls: [URL] = await withTaskGroup(of: URL?.self, returning: [URL].self) { group in
+            for item in items {
+                group.addTask {
+                    if item.supportedContentTypes.contains(where: { $0.conforms(to: .movie) }),
+                       let movie = try? await item.loadTransferable(type: PickedMovie.self) {
+                        return movie.url
+                    }
+                    if let data = try? await item.loadTransferable(type: Data.self) {
+                        let isPNG = item.supportedContentTypes.contains { $0.conforms(to: .png) }
+                        let url = MediaLibrary.tempURL(ext: isPNG ? "png" : "jpg")
+                        if isPNG {
+                            try? data.write(to: url)
+                        } else if let img = UIImage(data: data),
+                                  let jpg = img.jpegData(compressionQuality: 0.92) {
+                            try? jpg.write(to: url)
+                        }
+                        if FileManager.default.fileExists(atPath: url.path) { return url }
+                    }
+                    return nil
                 }
-                if FileManager.default.fileExists(atPath: url.path) { urls.append(url) }
             }
+            var out: [URL] = []
+            for await url in group { if let url { out.append(url) } }
+            return out
         }
         loading = false
         photoItems = []
         if purpose.multi && !purpose.photosOnly {
             selected += urls
-            if !urls.isEmpty && purpose != .merge && purpose != .compress { finish(selected) }
+            // Merge / compress: leave as soon as we have enough picks (user can still Done earlier).
+            if purpose == .merge, selected.count >= 2 {
+                finish(selected)
+            } else if purpose == .compress, !selected.isEmpty {
+                // stay until Done — multiple clips are intentional
+            } else if !urls.isEmpty && purpose != .merge && purpose != .compress {
+                finish(selected)
+            }
         } else if !urls.isEmpty {
             finish(urls)
         }
@@ -200,8 +229,20 @@ struct MediaPickerSheet: View {
 
     private func finish(_ urls: [URL]) {
         guard !urls.isEmpty else { return }
+        // Hand off first so the parent can present the next screen while this sheet dismisses.
+        onPicked(urls)
         dismiss()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { onPicked(urls) }
+    }
+}
+
+/// Opaque sheet chrome so a leftover GADMediaView cannot show through.
+private struct OpaqueSheetBackground: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 16.4, *) {
+            content.presentationBackground(Brand.background)
+        } else {
+            content
+        }
     }
 }
 

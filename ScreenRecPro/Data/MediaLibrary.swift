@@ -163,7 +163,19 @@ final class MediaLibrary: ObservableObject {
     /// the user's other pictures is ever requested).
     nonisolated static func saveToPhotos(_ url: URL, isVideo: Bool) async {
         let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
-        guard status == .authorized || status == .limited else { return }
+        let granted = status == .authorized || status == .limited
+        await MainActor.run {
+            AppAnalytics.permissionResult(permission: "photos", granted: granted)
+        }
+        guard granted else {
+            await MainActor.run {
+                AppAnalytics.mediaSaveFailed(
+                    mediaType: isVideo ? "video" : "photo",
+                    reason: "photos_denied"
+                )
+            }
+            return
+        }
         try? await PHPhotoLibrary.shared().performChanges {
             let req = PHAssetCreationRequest.forAsset()
             let opts = PHAssetResourceCreationOptions()

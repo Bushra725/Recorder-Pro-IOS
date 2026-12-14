@@ -634,3 +634,9 @@
 "watermark_working_title" = "आपकी रिकॉर्डिंग पूरी की जा रही है";
 "your_text" = "आपका टेक्स्ट";
 "ios_facecam_switch" = "कैमरा बदलें";
+
+/* Consent / push (added with GA4 + FCM integration) */
+"ios_privacy_options" = "गोपनीयता विकल्प";
+"ios_privacy_options_sub" = "विज्ञापन सहमति विकल्प बदलें";
+"ios_notifications" = "सूचनाएँ";
+"ios_notifications_sub" = "सुझाव, नई सुविधाएँ और ऑफ़र";

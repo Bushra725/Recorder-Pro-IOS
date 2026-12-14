@@ -30,7 +30,10 @@ struct VideoTabView: View {
             .padding(.bottom, 110)
         }
         .refreshable { library.reload() }
-        .sheet(item: $actionItem) { item in MediaActionSheet(item: item).presentationDetents([.medium]) }
+        .sheet(item: $actionItem) { item in
+            MediaActionSheet(item: item).presentationDetents([.medium])
+                .analyticsScreen(AppAnalytics.Screen.mediaActions, screenClass: "MediaActionSheet", entry: "home_card")
+        }
     }
 
     private var groups: [(title: String, items: [MediaItem])] {
@@ -115,11 +118,11 @@ struct VideoRow: View {
                     .font(.caption).foregroundStyle(Brand.textMuted)
             }
             Spacer()
-            Button { Router.shared.open(.trim(urls: [item.url], mode: .trim)) } label: {
+            Button { AppAnalytics.tap("btn_row_trim"); Router.shared.open(.trim(urls: [item.url], mode: .trim)) } label: {
                 Image(systemName: "scissors").foregroundStyle(Brand.primary)
             }
             .buttonStyle(.borderless)
-            Button(action: onMore) {
+            Button(action: { AppAnalytics.tap("btn_row_more"); onMore() }) {
                 Image(systemName: "ellipsis").rotationEffect(.degrees(90)).foregroundStyle(Brand.textMuted)
                     .frame(width: 28, height: 36)
             }
@@ -173,7 +176,10 @@ struct PhotoTabView: View {
             .padding(.bottom, 110)
         }
         .refreshable { library.reload() }
-        .sheet(item: $actionItem) { item in MediaActionSheet(item: item).presentationDetents([.medium]) }
+        .sheet(item: $actionItem) { item in
+            MediaActionSheet(item: item).presentationDetents([.medium])
+                .analyticsScreen(AppAnalytics.Screen.mediaActions, screenClass: "MediaActionSheet", entry: "home_card")
+        }
     }
 }
 
@@ -199,29 +205,37 @@ struct MediaActionSheet: View {
             }
             .padding(20)
             Divider()
-            action("square.and.arrow.up", L("share")) { share = true }
+            action("square.and.arrow.up", L("share")) {
+                AppAnalytics.mediaShared(mediaType: AppAnalytics.mediaType(for: item))
+                share = true
+            }
             if item.isVideo {
                 action("sparkles", L("edit_with_ai"), pro: !store.hasPro) {
+                    AppAnalytics.tap("btn_edit_with_ai")
                     open(.studio(urls: [item.url], mode: .ai), proReason: .aiEdit)
                 }
-                action("film", L("edit_video")) { open(.studio(urls: [item.url], mode: .edit)) }
-                action("scissors", L("trim_video")) { open(.trim(urls: [item.url], mode: .trim)) }
+                action("film", L("edit_video")) { AppAnalytics.tap("btn_edit_video"); open(.studio(urls: [item.url], mode: .edit)) }
+                action("scissors", L("trim_video")) { AppAnalytics.tap("btn_trim_video"); open(.trim(urls: [item.url], mode: .trim)) }
                 action("arrow.down.right.and.arrow.up.left", L("compress"), pro: !store.hasPro) {
+                    AppAnalytics.tap("btn_compress")
                     open(.trim(urls: [item.url], mode: .compress), proReason: .general)
                 }
             } else if item.kind == .photo {
-                action("slider.horizontal.3", L("edit_photo")) { open(.photoEditor(item.url, startWithBrush: false)) }
+                action("slider.horizontal.3", L("edit_photo")) { AppAnalytics.tap("btn_edit_photo"); open(.photoEditor(item.url, startWithBrush: false)) }
             }
-            action("pencil", L("rename")) { newName = item.name; renaming = true }
-            action("trash", L("delete"), danger: true) { confirmDelete = true }
+            action("pencil", L("rename")) { AppAnalytics.tap("btn_rename"); newName = item.name; renaming = true }
+            action("trash", L("delete"), danger: true) { AppAnalytics.tap("btn_delete"); confirmDelete = true }
             Spacer()
         }
         .sheet(isPresented: $share) { ShareSheet(items: [item.url]) }
         .alert(L("rename"), isPresented: $renaming) {
             TextField(L("rename"), text: $newName)
             Button(L("save")) {
-                if !MediaLibrary.shared.rename(item, to: newName) {
+                if MediaLibrary.shared.rename(item, to: newName) {
+                    AppAnalytics.mediaRenamed()
+                } else {
                     RecordingController.shared.notice = L("rename_failed")
+                    AppAnalytics.actionFailed(action: "rename", reason: "failed", screen: "gallery")
                 }
                 dismiss()
             }
@@ -230,6 +244,7 @@ struct MediaActionSheet: View {
         .confirmationDialog(L("delete"), isPresented: $confirmDelete, titleVisibility: .visible) {
             Button(L("delete"), role: .destructive) {
                 SoundFx.dismiss()
+                AppAnalytics.mediaDeleted(mediaType: AppAnalytics.mediaType(for: item))
                 MediaLibrary.shared.delete([item])
                 dismiss()
             }
@@ -241,7 +256,7 @@ struct MediaActionSheet: View {
     private func open(_ route: Route, proReason: ProFeature? = nil) {
         dismiss()
         onMain(after: 0.35) {
-            if let proReason, !Store.shared.hasPro { Router.shared.paywall = proReason }
+            if let proReason, !Store.shared.hasPro { Router.shared.showPaywall(proReason, from: "gate_media_action") }
             else { Router.shared.open(route) }
         }
     }
@@ -296,11 +311,11 @@ struct TrashView: View {
                             .clipShape(RoundedRectangle(cornerRadius: 8))
                         Text(item.name).lineLimit(1)
                         Spacer()
-                        Button { library.restore(item) } label: { Image(systemName: "arrow.uturn.backward") }
+                        Button { AppAnalytics.tap("btn_trash_restore"); library.restore(item) } label: { Image(systemName: "arrow.uturn.backward") }
                             .buttonStyle(.borderless)
                     }
                     .swipeActions {
-                        Button(role: .destructive) { library.deleteForever(item) } label: {
+                        Button(role: .destructive) { AppAnalytics.tap("btn_trash_delete_forever"); library.deleteForever(item) } label: {
                             Label(L("delete"), systemImage: "trash")
                         }
                     }
@@ -310,10 +325,11 @@ struct TrashView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button(L("close")) { Router.shared.closeFeature() }
+                    Button(L("close")) { AppAnalytics.tap("btn_close"); Router.shared.closeFeature() }
                 }
             }
         }
+        .analyticsScreen(AppAnalytics.Screen.trash, screenClass: "TrashView", entry: "menu")
         .onAppear { library.reload() }
     }
 }

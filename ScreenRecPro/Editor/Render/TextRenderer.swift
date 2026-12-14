@@ -45,20 +45,27 @@ enum TextRenderer {
 
     private static let cache = NSCache<NSString, UIImage>()
 
-    /// Renders `item` for a frame `frameHeight` px tall. Cached by style + size.
-    static func image(for item: TextItem, frameHeight: CGFloat) -> UIImage {
-        let key = "\(item.styleKey)|\(Int(item.size * 1000))|\(Int(frameHeight))" as NSString
+    /// Renders `item` for a frame `frameHeight` px tall.
+    /// Pass `frameWidth` so long copy wraps inside the video frame instead of overflowing.
+    static func image(for item: TextItem, frameHeight: CGFloat, frameWidth: CGFloat = 0) -> UIImage {
+        let key = "\(item.styleKey)|\(Int(item.size * 1000))|\(Int(frameHeight))|\(Int(frameWidth))" as NSString
         if let hit = cache.object(forKey: key) { return hit }
-        let img = render(item, fontSize: max(6, CGFloat(item.size) * frameHeight))
+        let fontSize = max(6, CGFloat(item.size) * frameHeight)
+        // Keep text inside ~92% of the frame width (padding for outline / shadow).
+        let maxWidth = frameWidth > 0
+            ? max(fontSize * 3, frameWidth * 0.92)
+            : fontSize * 18
+        let img = render(item, fontSize: fontSize, maxWidth: maxWidth)
         cache.setObject(img, forKey: key)
         return img
     }
 
-    static func render(_ item: TextItem, fontSize: CGFloat) -> UIImage {
+    static func render(_ item: TextItem, fontSize: CGFloat, maxWidth: CGFloat = .greatestFiniteMagnitude) -> UIImage {
         let font = font(item.fontID, size: fontSize, bold: item.bold)
         let para = NSMutableParagraphStyle()
         para.alignment = item.align == .left ? .left : item.align == .right ? .right : .center
         para.lineSpacing = CGFloat(item.lineSpacing) * fontSize
+        para.lineBreakMode = .byWordWrapping
 
         let fill = UIColor(argb: item.colorARGB)
         var attrs: [NSAttributedString.Key: Any] = [
@@ -68,8 +75,9 @@ enum TextRenderer {
             .kern: CGFloat(item.letterSpacing) * fontSize
         ]
         let text = item.text.isEmpty ? " " : item.text
+        let wrapWidth = max(fontSize, maxWidth.isFinite ? maxWidth : fontSize * 18)
         let bounds = (text as NSString).boundingRect(
-            with: CGSize(width: fontSize * 30, height: .greatestFiniteMagnitude),
+            with: CGSize(width: wrapWidth, height: .greatestFiniteMagnitude),
             options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: attrs, context: nil
         ).integral
 

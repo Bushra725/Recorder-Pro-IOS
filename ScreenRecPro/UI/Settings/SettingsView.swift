@@ -7,10 +7,14 @@ import SwiftUI
 struct SettingsView: View {
     let onOpenLanguages: () -> Void
     let onOpenAchievements: () -> Void
+    /// When false (user is on another tab), drop the native ad so its MediaView
+    /// cannot float over Compress / Merge / Edit pickers.
+    var nativeAdsActive: Bool = true
 
     @ObservedObject private var prefs = Prefs.shared
     @ObservedObject private var store = Store.shared
     @ObservedObject private var localizer = Localizer.shared
+    @ObservedObject private var ads = AdsManager.shared
     @State private var option: OptionKind?
     @State private var editingWatermark = false
     @State private var watermarkDraft = ""
@@ -24,17 +28,25 @@ struct SettingsView: View {
             VStack(alignment: .leading, spacing: 0) {
                 Group {
                     proBanner
-                    if !store.hasPro { NativeAdCard().padding(.horizontal, 16).padding(.bottom, 8) }
+                    if !store.hasPro {
+                        NativeAdCard(active: nativeAdsActive)
+                            .padding(.horizontal, 16).padding(.bottom, 8)
+                    }
 
                     if store.isPurchased && store.activeSku != ProductID.lifetime {
                         header(L("manage_subscription"))
                         row("xmark.circle", L("cancel_subscription"),
                             sub: store.checking ? L("ios_checking_subscription")
                                 : store.autoRenewing ? L("ios_sub_status_renewing") : L("ios_sub_status_cancelled_active")) {
+                            AppAnalytics.tap("btn_cancel_subscription", feature: AppAnalytics.Feature.subscription)
                             store.manageSubscriptions()
                         }
-                        row("creditcard", L("update_payment_method"), sub: L("manage_subscription")) { store.manageSubscriptions() }
+                        row("creditcard", L("update_payment_method"), sub: L("manage_subscription")) {
+                            AppAnalytics.tap("btn_update_payment", feature: AppAnalytics.Feature.subscription)
+                            store.manageSubscriptions()
+                        }
                         row("arrow.triangle.2.circlepath", L("manage_auto_renewal"), sub: L("ios_cancel_subscription_hint")) {
+                            AppAnalytics.tap("btn_manage_auto_renewal", feature: AppAnalytics.Feature.subscription)
                             store.manageSubscriptions()
                         }
                     }
@@ -43,14 +55,17 @@ struct SettingsView: View {
                 Group {
                     header(L("section_recording_method"))
                     toggle("platter.2.filled.iphone", L("ios_setting_live_controls"), sub: L("ios_setting_live_controls_sub"),
-                           value: Binding(get: { prefs.liveControls }, set: { prefs.liveControls = $0 }))
+                           value: Binding(get: { prefs.liveControls }, set: {
+                               prefs.liveControls = $0
+                               AppAnalytics.featureToggled(feature: "live_controls", enabled: $0)
+                           }))
 
                     header(L("section_video"))
-                    row("waveform", L("setting_audio"), value: audioLabel(prefs.audioSource)) { option = .audio }
-                    row("rectangle.on.rectangle", L("setting_resolution"), value: resolutionLabel(prefs.resolution)) { option = .resolution }
-                    row("speedometer", L("setting_fps"), value: "\(prefs.fps) fps") { option = .fps }
+                    row("waveform", L("setting_audio"), value: audioLabel(prefs.audioSource)) { AppAnalytics.tap("btn_setting_audio"); option = .audio }
+                    row("rectangle.on.rectangle", L("setting_resolution"), value: resolutionLabel(prefs.resolution)) { AppAnalytics.tap("btn_setting_resolution"); option = .resolution }
+                    row("speedometer", L("setting_fps"), value: "\(prefs.fps) fps") { AppAnalytics.tap("btn_setting_fps"); option = .fps }
                     row("rotate.right", L("setting_orientation"),
-                        value: prefs.orientation == Prefs.orientPortrait ? L("orient_portrait") : L("orient_auto")) { option = .orientation }
+                        value: prefs.orientation == Prefs.orientPortrait ? L("orient_portrait") : L("orient_auto")) { AppAnalytics.tap("btn_setting_orientation"); option = .orientation }
 
                 }
                 Group {
@@ -58,12 +73,18 @@ struct SettingsView: View {
                     toggle("drop", L("setting_watermark"),
                            sub: prefs.watermark ? L("setting_watermark_on") : L("setting_watermark_off"),
                            value: Binding(get: { prefs.watermark }, set: { on in
-                               if !on && !store.hasPro { Router.shared.paywall = .watermark; return }
+                               if !on && !store.hasPro {
+                                   AppAnalytics.watermarkRemoveTap()
+                                   Router.shared.showPaywall(.watermark, from: "gate_settings_watermark")
+                                   return
+                               }
                                prefs.watermark = on
+                               AppAnalytics.featureToggled(feature: "watermark", enabled: on)
                            }), pro: !store.hasPro)
                     if prefs.watermark {
                         row("textformat", L("setting_watermark_text"),
                             value: prefs.watermarkText.isEmpty ? L("app_name") : prefs.watermarkText) {
+                            AppAnalytics.tap("btn_setting_watermark_text")
                             watermarkDraft = prefs.watermarkText
                             editingWatermark = true
                         }
@@ -71,62 +92,73 @@ struct SettingsView: View {
 
                     header(L("section_control"))
                     row("slider.horizontal.below.rectangle", L("setting_recording_mode"),
-                        value: prefs.isAdvancedCapture ? L("advanced_mode") : L("normal_mode")) { option = .mode }
+                        value: prefs.isAdvancedCapture ? L("advanced_mode") : L("normal_mode")) { AppAnalytics.tap("btn_setting_recording_mode"); option = .mode }
                     row("timer", L("setting_countdown"),
-                        value: prefs.countdown == 0 ? L("off") : "\(prefs.countdown) s") { option = .countdown }
+                        value: prefs.countdown == 0 ? L("off") : "\(prefs.countdown) s") { AppAnalytics.tap("btn_setting_countdown"); option = .countdown }
                     toggle("iphone.radiowaves.left.and.right", L("setting_shake_to_stop"), sub: L("ios_shake_sub"),
-                           value: Binding(get: { prefs.shakeToStop }, set: { prefs.shakeToStop = $0 }))
+                           value: Binding(get: { prefs.shakeToStop }, set: { prefs.shakeToStop = $0; AppAnalytics.toggle("toggle_shake_to_stop", on: $0) }))
                     toggle("eye.slash", L("setting_hide_result"), sub: nil,
                            value: Binding(get: { prefs.hideResultPopup }, set: { on in
-                               if !store.hasPro { Router.shared.paywall = .general; return }
+                               if !store.hasPro { Router.shared.showPaywall(.general, from: "gate_settings_hide_result"); return }
                                prefs.hideResultPopup = on
+                               AppAnalytics.toggle("toggle_hide_result", on: on)
                            }), pro: !store.hasPro)
                     toggle("bell.slash", L("setting_hide_toasts"), sub: L("ios_hide_toasts_sub"),
-                           value: Binding(get: { prefs.hideToasts }, set: { prefs.hideToasts = $0 }))
+                           value: Binding(get: { prefs.hideToasts }, set: { prefs.hideToasts = $0; AppAnalytics.toggle("toggle_hide_toasts", on: $0) }))
 
                 }
                 Group {
                     header(L("section_feedback"))
                     toggle("speaker.wave.2", L("setting_sounds"), sub: L("setting_sounds_sub"),
-                           value: Binding(get: { prefs.soundEffects }, set: { prefs.soundEffects = $0; if $0 { SoundFx.tick() } }))
+                           value: Binding(get: { prefs.soundEffects }, set: { prefs.soundEffects = $0; AppAnalytics.toggle("toggle_sounds", on: $0); if $0 { SoundFx.tick() } }))
                     toggle("hand.tap", L("setting_haptics"), sub: L("setting_haptics_sub"),
-                           value: Binding(get: { prefs.haptics }, set: { prefs.haptics = $0 }))
-                    row("trophy", L("achievements"), sub: L("setting_achievements_sub"), action: onOpenAchievements)
+                           value: Binding(get: { prefs.haptics }, set: { prefs.haptics = $0; AppAnalytics.toggle("toggle_haptics", on: $0) }))
+                    row("trophy", L("achievements"), sub: L("setting_achievements_sub")) { AppAnalytics.tap("btn_achievements"); onOpenAchievements() }
 
                     header(L("section_repair"))
                     toggle("bandage", L("setting_auto_repair"), sub: L("ios_auto_repair_sub"),
-                           value: Binding(get: { prefs.autoRepair }, set: { prefs.autoRepair = $0 }))
+                           value: Binding(get: { prefs.autoRepair }, set: { prefs.autoRepair = $0; AppAnalytics.toggle("toggle_auto_repair", on: $0) }))
 
                 }
                 Group {
                     header(L("section_others"))
-                    row("globe", L("language"), sub: languageSubtitle, action: onOpenLanguages)
+                    row("globe", L("language"), sub: languageSubtitle) { AppAnalytics.tap("btn_language"); onOpenLanguages() }
                     toggle("photo.on.rectangle", L("setting_save_to_gallery"),
                            sub: prefs.saveToGallery ? L("ios_save_to_gallery_on") : L("setting_save_to_gallery_off"),
-                           value: Binding(get: { prefs.saveToGallery }, set: { prefs.saveToGallery = $0 }))
+                           value: Binding(get: { prefs.saveToGallery }, set: { prefs.saveToGallery = $0; AppAnalytics.toggle("toggle_save_to_gallery", on: $0) }))
                     row("folder", L("setting_save_location"), sub: L("ios_save_location_value")) {
+                        AppAnalytics.tap("btn_save_location")
                         if let url = URL(string: "shareddocuments://" + MediaLibrary.root.path) {
+                            AdsManager.shared.suppressAppOpenBriefly()
                             UIApplication.shared.open(url)
                         }
                     }
                     toggle("trash", L("setting_trash"), sub: L("setting_trash_sub"),
-                           value: Binding(get: { prefs.trashEnabled }, set: { prefs.trashEnabled = $0 }))
-                    row("circle.lefthalf.filled", L("setting_theme"), value: themeLabel) { option = .theme }
+                           value: Binding(get: { prefs.trashEnabled }, set: { prefs.trashEnabled = $0; AppAnalytics.toggle("toggle_trash", on: $0) }))
+                    row("circle.lefthalf.filled", L("setting_theme"), value: themeLabel) { AppAnalytics.tap("btn_setting_theme"); option = .theme }
                 }
                 Group {
                     row("arrow.clockwise", L("restore_purchases")) {
+                        AppAnalytics.tap("btn_restore_purchases", feature: AppAnalytics.Feature.subscription)
                         Task {
                             RecordingController.shared.notice = L("ios_restore_started")
                             await store.restore()
                         }
                     }
-                    row("square.and.arrow.up", L("share"), sub: L("setting_share_sub")) { share = true }
+                    row("square.and.arrow.up", L("share"), sub: L("setting_share_sub")) { AppAnalytics.appShared(source: AppAnalytics.Screen.settings); share = true }
                     row("star", L("ios_rate_app")) {
-                        if let url = AppConfig.writeReviewURL { UIApplication.shared.open(url) }
+                        AppAnalytics.tap("btn_rate_us")
+                        if let url = AppConfig.writeReviewURL { AdsManager.shared.suppressAppOpenBriefly(); UIApplication.shared.open(url) }
                         else { Engagement.shared.maybeRequestReview() }
                     }
                     row("envelope", L("send_feedback"), sub: AppConfig.supportEmail) { Feedback.email() }
-                    row("hand.raised", L("setting_privacy"), sub: L("setting_privacy_sub")) { showPrivacy = true }
+                    row("hand.raised", L("setting_privacy"), sub: L("setting_privacy_sub")) { AppAnalytics.tap("btn_privacy_policy"); showPrivacy = true }
+                    if ads.privacyOptionsRequired {
+                        // UMP: required entry point for users in GDPR regions to revisit consent.
+                        row("checklist", L("ios_privacy_options"), sub: L("ios_privacy_options_sub")) {
+                            AdsManager.shared.presentPrivacyOptions()
+                        }
+                    }
                     row("info.circle", L("setting_version"), value: AppConfig.version) {}
                     #if DEBUG
                     // Firebase Crashlytics wiring check (debug builds only).
@@ -138,12 +170,18 @@ struct SettingsView: View {
             }
             .padding(.bottom, 120)
         }
-        .sheet(item: $option) { kind in optionSheet(kind) }
+        .sheet(item: $option) { kind in
+            optionSheet(kind)
+                .analyticsScreen(AppAnalytics.Screen.optionSheet + "_" + kind.rawValue, screenClass: "OptionSheet", entry: "settings_row")
+        }
         .sheet(isPresented: $share) { ShareSheet(items: [AppConfig.appStoreURL]) }
-        .sheet(isPresented: $showPrivacy) { PrivacySheet() }
+        .sheet(isPresented: $showPrivacy) {
+            PrivacySheet()
+                .analyticsScreen(AppAnalytics.Screen.privacy, screenClass: "PrivacySheet", entry: "settings_row")
+        }
         .alert(L("setting_watermark_text"), isPresented: $editingWatermark) {
             TextField(L("app_name"), text: $watermarkDraft)
-            Button(L("save")) { prefs.watermarkText = String(watermarkDraft.prefix(40)) }
+            Button(L("save")) { AppAnalytics.tap("btn_watermark_text_save"); prefs.watermarkText = String(watermarkDraft.prefix(40)) }
             Button(L("cancel"), role: .cancel) {}
         } message: { Text(L("watermark_text_hint")) }
     }
@@ -151,7 +189,7 @@ struct SettingsView: View {
     // MARK: - Banner
 
     private var proBanner: some View {
-        Button { Router.shared.paywall = .general } label: {
+        Button { Router.shared.showPaywall(.general, from: "settings_pro_banner") } label: {
             VStack(alignment: .leading, spacing: 4) {
                 Text(store.isPurchased ? L("pro_active") : store.hasPro ? L("pro_trial_active") : "PRO")
                     .font(.title2.bold())
@@ -221,7 +259,10 @@ struct SettingsView: View {
             OptionSheet(title: L("setting_audio"), options: [
                 .init(Prefs.audioMute, L("audio_mute")), .init(Prefs.audioMic, L("audio_external")),
                 .init(Prefs.audioInternal, L("audio_internal")), .init(Prefs.audioBoth, L("audio_both"))
-            ], selected: prefs.audioSource) { prefs.audioSource = $0 }
+            ], selected: prefs.audioSource) {
+                prefs.audioSource = $0
+                AppAnalytics.settingChanged(feature: "audio", target: $0.lowercased())
+            }
         case .resolution:
             OptionSheet(title: L("setting_resolution"), options: [
                 .init("480", "SD (480P)"), .init("720", "HD (720P)"),
@@ -230,8 +271,9 @@ struct SettingsView: View {
                 .init("0", L("native_res"), locked: !store.isPurchased)
             ], selected: String(prefs.resolution)) { v in
                 let r = Int(v) ?? 720
-                if !store.isPurchased && Prefs.isPremiumResolution(r) { Router.shared.paywall = .quality; return }
+                if !store.isPurchased && Prefs.isPremiumResolution(r) { Router.shared.showPaywall(.quality, from: "gate_resolution_\(v)"); return }
                 prefs.resolution = r
+                AppAnalytics.settingChanged(feature: "resolution", target: v)
             }
         case .fps:
             OptionSheet(title: L("setting_fps"), options: [
@@ -239,27 +281,40 @@ struct SettingsView: View {
                 .init("48", "48 fps", locked: !store.hasPro), .init("60", "60 fps", locked: !store.hasPro)
             ], selected: String(prefs.fps)) { v in
                 let f = Int(v) ?? 30
-                if f > 30 && !store.hasPro { Router.shared.paywall = .quality; return }
+                if f > 30 && !store.hasPro { Router.shared.showPaywall(.quality, from: "gate_fps_\(v)"); return }
                 prefs.fps = f
+                AppAnalytics.settingChanged(feature: "fps", target: v)
             }
         case .orientation:
             OptionSheet(title: L("setting_orientation"), options: [
                 .init(Prefs.orientAuto, L("orient_auto")), .init(Prefs.orientPortrait, L("orient_portrait"))
-            ], selected: prefs.orientation) { prefs.orientation = $0 }
+            ], selected: prefs.orientation) {
+                prefs.orientation = $0
+                AppAnalytics.settingChanged(feature: "orientation", target: $0.lowercased())
+            }
         case .mode:
             OptionSheet(title: L("setting_recording_mode"), options: [
                 .init(Prefs.modeNormal, L("normal_mode"), sub: L("ios_mode_normal_sub")),
                 .init(Prefs.modeAdvanced, L("advanced_mode"), sub: L("ios_mode_advanced_sub"))
-            ], selected: prefs.recordingMode) { prefs.recordingMode = $0 }
+            ], selected: prefs.recordingMode) {
+                prefs.recordingMode = $0
+                AppAnalytics.settingChanged(feature: "recording_mode", target: $0.lowercased())
+            }
         case .countdown:
             OptionSheet(title: L("setting_countdown"), options: [
                 .init("3", "3 s"), .init("5", "5 s"), .init("10", "10 s")
-            ], selected: String(max(3, prefs.countdown)), footer: L("ios_countdown_note")) { prefs.countdown = Int($0) ?? 3 }
+            ], selected: String(max(3, prefs.countdown)), footer: L("ios_countdown_note")) {
+                prefs.countdown = Int($0) ?? 3
+                AppAnalytics.settingChanged(feature: "countdown", target: $0)
+            }
         case .theme:
             OptionSheet(title: L("setting_theme"), options: [
                 .init(Prefs.themeLight, L("theme_light")), .init(Prefs.themeDark, L("theme_dark")),
                 .init(Prefs.themeSystem, L("system_default"))
-            ], selected: prefs.theme) { prefs.theme = $0 }
+            ], selected: prefs.theme) {
+                prefs.theme = $0
+                AppAnalytics.settingChanged(feature: "theme", target: $0.lowercased())
+            }
         }
     }
 
@@ -350,7 +405,11 @@ struct PrivacySheet: View {
                     Text(L("ios_privacy_policy_body"))
                     Text(L("access_terms_title")).font(.headline)
                     Text(L("ios_access_terms_body"))
-                    Button(L("open_privacy_policy")) { UIApplication.shared.open(AppConfig.privacyPolicyURL) }
+                    Button(L("open_privacy_policy")) {
+                        AppAnalytics.tap("btn_open_privacy_policy")
+                        AdsManager.shared.suppressAppOpenBriefly()
+                        UIApplication.shared.open(AppConfig.privacyPolicyURL)
+                    }
                         .buttonStyle(PrimaryButtonStyle())
                 }
                 .padding(20)

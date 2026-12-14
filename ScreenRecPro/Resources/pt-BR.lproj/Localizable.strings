@@ -634,3 +634,9 @@
 "watermark_working_title" = "Finalizando sua gravação";
 "your_text" = "Seu texto";
 "ios_facecam_switch" = "Trocar câmera";
+
+/* Consent / push (added with GA4 + FCM integration) */
+"ios_privacy_options" = "Opções de privacidade";
+"ios_privacy_options_sub" = "Altere suas escolhas de consentimento de anúncios";
+"ios_notifications" = "Notificações";
+"ios_notifications_sub" = "Dicas, novidades e ofertas";

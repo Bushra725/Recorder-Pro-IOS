@@ -146,17 +146,31 @@ final class StudioViewModel: ObservableObject {
     // MARK: - Load
 
     func load() async {
-        var clips: [Clip] = []
-        for c in state.timeline.clips {
-            var clip = c
-            if c.isImage {
-                clip.inMs = 0; clip.outMs = 3000
-            } else {
-                let meta = await Task.detached { VideoMeta.read(c.mediaURL) }.value
-                clip.outMs = max(Timeline.minClipMs, meta.durationMs)
-                if clips.isEmpty, meta.size.width > 0 { previewAspect = meta.size.width / meta.size.height }
+        // Read all clip durations in parallel so Merge doesn't sit on a blank screen.
+        let seed = state.timeline.clips
+        var clips = seed
+        await withTaskGroup(of: (Int, Clip).self) { group in
+            for (i, c) in seed.enumerated() {
+                group.addTask {
+                    var clip = c
+                    if c.isImage {
+                        clip.inMs = 0; clip.outMs = 3000
+                    } else {
+                        let meta = VideoMeta.read(c.mediaURL)
+                        clip.outMs = max(Timeline.minClipMs, meta.durationMs)
+                    }
+                    return (i, clip)
+                }
             }
-            clips.append(clip)
+            for await (i, clip) in group { clips[i] = clip }
+        }
+        if let first = clips.first {
+            if first.isImage, let img = UIImage(contentsOfFile: first.mediaURL.path), img.size.height > 0 {
+                previewAspect = img.size.width / img.size.height
+            } else {
+                let meta = await Task.detached { VideoMeta.read(first.mediaURL) }.value
+                if meta.size.width > 0 { previewAspect = meta.size.width / meta.size.height }
+            }
         }
         originalDurationMs = clips.first?.outMs ?? 0
         var initial = StudioState(timeline: Timeline(clips: clips))
@@ -165,16 +179,13 @@ final class StudioViewModel: ObservableObject {
             notice = L("ios_draft_restored")
         }
         history = HistoryStack(initial)
-        if clips.first?.isImage == true, let img = UIImage(contentsOfFile: primaryURL.path), img.size.height > 0 {
-            previewAspect = img.size.width / img.size.height
-        }
         switch mode {
         case .ai: panel = .text
         case .captions: panel = .captions
         default: break
         }
-        await rebuild(force: true)
         loaded = true
+        await rebuild(force: true)
     }
 
     // MARK: - State changes
@@ -296,6 +307,7 @@ final class StudioViewModel: ObservableObject {
 
     func tap(_ tool: StudioTool) {
         SoundFx.tick()
+        AppAnalytics.editToolUsed(editor: AppAnalytics.editorName(for: mode), tool: tool.rawValue)
         switch tool {
         case .edit:
             selectedClipID = state.timeline.clipIndex(at: playheadMs).map { state.timeline.clips[$0].id }
@@ -317,11 +329,12 @@ final class StudioViewModel: ObservableObject {
         case .reverse:
             Task { await reverseSelected() }
         case .watermark:
+            AppAnalytics.watermarkRemoveTap()
             if Store.shared.hasPro {
                 Prefs.shared.watermark = false
                 notice = L("watermark_removed_future")
             } else {
-                Router.shared.paywall = .watermark
+                Router.shared.showPaywall(.watermark, from: "gate_studio_watermark")
             }
         default:
             panel = panel == tool ? nil : tool
@@ -376,7 +389,21 @@ final class StudioViewModel: ObservableObject {
         let (a, b) = defaultWindow()
         item.startMs = a
         item.endMs = b
-        if kind == .sticker && template == nil { item.size = 0.1; item.outline = false }
+        // Keep new text ≥ ~24 pt on the export frame (and never below the model default).
+        let frameH = max(1, project?.renderSize.height ?? 1080)
+        let minSize = TextItem.size(forPoints: 24, frameHeight: frameH)
+        if kind == .text && template == nil {
+            item.colorARGB = 0xFF000000
+            item.outlineARGB = 0xB4FFFFFF
+            item.size = max(item.size, minSize, 0.1)
+        }
+        if kind == .sticker && template == nil {
+            item.size = max(0.1, minSize)
+            item.outline = false
+        }
+        if kind == .sticker, let template {
+            item.size = max(template.size, minSize)
+        }
         var s = state
         s.texts.append(item)
         commit(s)
@@ -402,7 +429,7 @@ final class StudioViewModel: ObservableObject {
     // MARK: - Captions
 
     func generateCaptions(language: String) async {
-        guard Store.shared.hasPro else { Router.shared.paywall = .aiEdit; return }
+        guard Store.shared.hasPro else { Router.shared.showPaywall(.aiEdit, from: "gate_studio_ai"); return }
         busyMessage = L("captions_listening")
         progress = nil
         defer { busyMessage = nil }
@@ -429,6 +456,13 @@ final class StudioViewModel: ObservableObject {
         player.pause(); isPlaying = false
         busyMessage = L("exporting")
         progress = 0
+        let editor = AppAnalytics.editorName(for: mode)
+        let started = Date()
+        AppAnalytics.exportStarted(
+            editor: editor,
+            durationMs: totalMs,
+            resolution: Int(exportShortEdge)
+        )
         do {
             let out = try await Exporter.export(state, shortEdge: exportShortEdge, watermarkLabel: nil) { p in
                 Task { @MainActor in self.progress = p }
@@ -436,6 +470,12 @@ final class StudioViewModel: ObservableObject {
             let saved = await MediaLibrary.shared.addVideo(from: out, move: true, prefix: "Edited")
             busyMessage = nil; progress = nil
             exportedURL = saved
+            let elapsed = Int64(Date().timeIntervalSince(started) * 1000)
+            AppAnalytics.exportCompleted(
+                editor: editor,
+                elapsedMs: elapsed,
+                sizeKb: saved.map(AppAnalytics.fileSizeKb) ?? 0
+            )
             Engagement.shared.onEditCompleted()
             if state.texts.contains(where: { $0.kind != .caption }) || mode == .ai {
                 Engagement.shared.onAiEditCompleted()
@@ -444,6 +484,7 @@ final class StudioViewModel: ObservableObject {
         } catch {
             busyMessage = nil; progress = nil
             notice = L("export_failed")
+            AppAnalytics.exportFailed(editor: editor, reason: "export_error", errorCode: "ERR_\((error as NSError).code)")
         }
     }
 

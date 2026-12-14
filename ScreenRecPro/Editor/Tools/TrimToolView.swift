@@ -42,7 +42,7 @@ struct TrimToolView: View {
                 }
                 if mode == .compress { compressOptions }
 
-                Button(primaryTitle) { Task { await run() } }
+                Button(primaryTitle) { AppAnalytics.tap("btn_export", value: mode.rawValue); Task { await run() } }
                     .buttonStyle(PrimaryButtonStyle())
                     .padding(.horizontal, 20)
                     .disabled(durationMs == 0)
@@ -53,11 +53,16 @@ struct TrimToolView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button { player.pause(); Router.shared.closeFeature() } label: { Image(systemName: "xmark") }
+                    Button {
+                        AppAnalytics.tap("btn_close")
+                        if !completed { AppAnalytics.featureComplete(AppAnalytics.feature(for: mode), status: "cancelled", errorReason: "closed_without_export") }
+                        player.pause(); Router.shared.closeFeature()
+                    } label: { Image(systemName: "xmark") }
                 }
             }
             .safeAreaInset(edge: .bottom) { AdBanner(slot: .editor) }
         }
+        .analyticsToolScreen(screenName, screenClass: "TrimToolView", feature: AppAnalytics.feature(for: mode))
         .toast($notice)
         .overlay { if let busy { WorkingOverlay(message: busy, progress: progress) } }
         .task { await load() }
@@ -65,8 +70,18 @@ struct TrimToolView: View {
             if let savedURL, MediaLibrary.kindOf(savedURL) == .video {
                 Button(L("play")) { player.replaceCurrentItem(with: AVPlayerItem(url: savedURL)); player.play() }
             }
-            Button(L("done"), role: .cancel) { player.pause(); Router.shared.closeFeature() }
+            Button(L("done"), role: .cancel) { AppAnalytics.tap("btn_saved_done"); player.pause(); Router.shared.closeFeature() }
         } message: { Text(L("ios_export_saved_body")) }
+    }
+
+    @State private var completed = false
+
+    private var screenName: String {
+        switch mode {
+        case .trim: return AppAnalytics.Screen.trim
+        case .compress: return AppAnalytics.Screen.compress
+        case .gif: return AppAnalytics.Screen.gif
+        }
     }
 
     private var title: String {
@@ -207,6 +222,13 @@ struct TrimToolView: View {
     private func run() async {
         player.pause()
         progress = 0
+        let editor = mode.rawValue   // trim | compress | gif → video_trim | video_compress | video_to_gif
+        let started = Date()
+        AppAnalytics.exportStarted(
+            editor: editor,
+            durationMs: max(0, end - start),
+            resolution: mode == .compress ? shortEdge : 0
+        )
         do {
             switch mode {
             case .trim:
@@ -236,9 +258,25 @@ struct TrimToolView: View {
             }
             busy = nil; progress = nil
             showSaved = savedURL != nil
+            let elapsed = Int64(Date().timeIntervalSince(started) * 1000)
+            if let savedURL {
+                completed = true
+                AppAnalytics.exportCompleted(
+                    editor: editor,
+                    elapsedMs: elapsed,
+                    sizeKb: AppAnalytics.fileSizeKb(savedURL),
+                    itemCount: mode == .compress ? urls.count : 1
+                )
+            } else {
+                AppAnalytics.exportFailed(editor: editor, reason: "library_add_failed")
+            }
         } catch {
             busy = nil; progress = nil
             notice = mode == .gif ? L("gif_failed") : L("export_failed")
+            AppAnalytics.exportFailed(
+                editor: editor,
+                reason: mode == .gif ? "gif_failed" : "export_error"
+            )
         }
     }
 }

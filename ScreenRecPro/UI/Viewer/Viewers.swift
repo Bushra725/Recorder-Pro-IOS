@@ -17,21 +17,22 @@ struct PlayerView: View {
             }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button { close() } label: { Image(systemName: "xmark") }
+                    Button { AppAnalytics.tap("btn_close"); close() } label: { Image(systemName: "xmark") }
                 }
                 ToolbarItemGroup(placement: .bottomBar) {
-                    Button { share = true } label: { Label(L("share"), systemImage: "square.and.arrow.up") }
+                    Button { AppAnalytics.mediaShared(mediaType: "video"); share = true } label: { Label(L("share"), systemImage: "square.and.arrow.up") }
                     Spacer()
-                    Button { reopen(.trim(urls: [url], mode: .trim)) } label: { Label(L("trim_video"), systemImage: "scissors") }
+                    Button { AppAnalytics.tap("btn_trim_video"); reopen(.trim(urls: [url], mode: .trim)) } label: { Label(L("trim_video"), systemImage: "scissors") }
                     Spacer()
-                    Button { reopen(.studio(urls: [url], mode: .edit)) } label: { Label(L("edit_video"), systemImage: "slider.horizontal.3") }
+                    Button { AppAnalytics.tap("btn_edit_video"); reopen(.studio(urls: [url], mode: .edit)) } label: { Label(L("edit_video"), systemImage: "slider.horizontal.3") }
                     Spacer()
-                    Button(role: .destructive) { confirmDelete = true } label: { Label(L("delete"), systemImage: "trash") }
+                    Button(role: .destructive) { AppAnalytics.tap("btn_delete"); confirmDelete = true } label: { Label(L("delete"), systemImage: "trash") }
                 }
             }
             .toolbarBackground(.black, for: .bottomBar, .navigationBar)
             .toolbarColorScheme(.dark, for: .bottomBar, .navigationBar)
         }
+        .analyticsScreen(AppAnalytics.Screen.player, screenClass: "PlayerView", entry: "home_card")
         .onAppear {
             try? AVAudioSession.sharedInstance().setCategory(.playback)
             let p = AVPlayer(url: url)
@@ -42,6 +43,7 @@ struct PlayerView: View {
         .sheet(isPresented: $share) { ShareSheet(items: [url]) }
         .confirmationDialog(L("delete"), isPresented: $confirmDelete) {
             Button(L("delete"), role: .destructive) {
+                AppAnalytics.mediaDeleted(mediaType: "video")
                 if let item = MediaLibrary.shared.videos.first(where: { $0.url == url }) {
                     MediaLibrary.shared.delete([item])
                 }
@@ -102,13 +104,14 @@ struct PhotoViewerView: View {
             }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button { Router.shared.closeFeature() } label: { Image(systemName: "xmark") }
+                    Button { AppAnalytics.tap("btn_close"); Router.shared.closeFeature() } label: { Image(systemName: "xmark") }
                 }
                 ToolbarItemGroup(placement: .bottomBar) {
-                    Button { share = true } label: { Label(L("share"), systemImage: "square.and.arrow.up") }
+                    Button { AppAnalytics.mediaShared(mediaType: MediaLibrary.kindOf(url) == .gif ? "gif" : "photo"); share = true } label: { Label(L("share"), systemImage: "square.and.arrow.up") }
                     Spacer()
                     if MediaLibrary.kindOf(url) == .photo {
                         Button {
+                            AppAnalytics.tap("btn_edit_photo")
                             Router.shared.route = nil
                             onMain(after: 0.45) {
                                 Router.shared.open(.photoEditor(url, startWithBrush: false))
@@ -116,15 +119,17 @@ struct PhotoViewerView: View {
                         } label: { Label(L("edit_photo"), systemImage: "slider.horizontal.3") }
                         Spacer()
                     }
-                    Button(role: .destructive) { confirmDelete = true } label: { Label(L("delete"), systemImage: "trash") }
+                    Button(role: .destructive) { AppAnalytics.tap("btn_delete"); confirmDelete = true } label: { Label(L("delete"), systemImage: "trash") }
                 }
             }
             .toolbarBackground(.black, for: .bottomBar, .navigationBar)
             .toolbarColorScheme(.dark, for: .bottomBar, .navigationBar)
         }
+        .analyticsScreen(AppAnalytics.Screen.photoViewer, screenClass: "PhotoViewerView", entry: "home_card")
         .sheet(isPresented: $share) { ShareSheet(items: [url]) }
         .confirmationDialog(L("delete"), isPresented: $confirmDelete) {
             Button(L("delete"), role: .destructive) {
+                AppAnalytics.mediaDeleted(mediaType: MediaLibrary.kindOf(url) == .gif ? "gif" : "photo")
                 if let item = MediaLibrary.shared.photos.first(where: { $0.url == url }) {
                     MediaLibrary.shared.delete([item])
                 }

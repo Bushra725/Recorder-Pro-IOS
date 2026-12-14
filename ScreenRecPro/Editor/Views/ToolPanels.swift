@@ -525,10 +525,19 @@ private struct StickerPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if let item = vm.selectedText, item.kind == .sticker {
-                HStack {
-                    Hint(key: "drag_sticker_hint")
-                    Spacer()
-                    Button(L("delete")) { vm.deleteText(item.id) }.foregroundStyle(Brand.record)
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Hint(key: "drag_sticker_hint")
+                        Spacer()
+                        Button(L("delete")) { vm.deleteText(item.id) }.foregroundStyle(Brand.record)
+                    }
+                    // Size slider mirrors the on-canvas corner handle / pinch.
+                    StagedSlider(label: L("text_style_size"), value: item.size, range: 0.04...0.55,
+                                 format: { "\(Int($0 * 1000))" },
+                                 onChange: { v in
+                                     vm.updateText(item.id, staged: true) { $0.size = max(0.04, v) }
+                                 },
+                                 onCommit: { vm.commitStaged() })
                 }
             }
             StickerGrid(pack: $pack) { sticker in

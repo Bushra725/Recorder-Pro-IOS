@@ -194,6 +194,15 @@ final class PhotoEditorModel: ObservableObject, TextStyleTarget {
         item.text = text
         item.startMs = 0
         item.endMs = .max
+        let frameH = max(1, image.size.height)
+        let minSize = TextItem.size(forPoints: 24, frameHeight: frameH)
+        if template == nil {
+            item.colorARGB = 0xFF000000
+            item.outlineARGB = 0xB4FFFFFF
+            item.size = max(item.size, minSize, 0.1)
+        } else {
+            item.size = max(item.size, minSize)
+        }
         texts.append(item)
         selectedTextID = item.id
     }
@@ -246,10 +255,15 @@ final class PhotoEditorModel: ObservableObject, TextStyleTarget {
     // MARK: save
 
     func save() async -> URL? {
-        guard let base = preview, let cg = base.cgImage else { return nil }
+        guard let base = preview, let cg = base.cgImage else {
+            AppAnalytics.exportFailed(editor: "photo", reason: "no_preview")
+            return nil
+        }
         busy = true
         defer { busy = false }
         let size = CGSize(width: cg.width, height: cg.height)
+        let started = Date()
+        AppAnalytics.exportStarted(editor: "photo", durationMs: 0, resolution: Int(min(size.width, size.height)))
         let strokes = self.strokes
         let texts = self.texts
         let format = UIGraphicsImageRendererFormat()
@@ -258,7 +272,7 @@ final class PhotoEditorModel: ObservableObject, TextStyleTarget {
             base.draw(in: CGRect(origin: .zero, size: size))
             for s in strokes { s.draw(in: ctx.cgContext, size: size) }
             for t in texts {
-                let img = TextRenderer.image(for: t, frameHeight: size.height)
+                let img = TextRenderer.image(for: t, frameHeight: size.height, frameWidth: size.width)
                 let c = ctx.cgContext
                 c.saveGState()
                 c.translateBy(x: t.x * size.width, y: t.y * size.height)
@@ -269,7 +283,18 @@ final class PhotoEditorModel: ObservableObject, TextStyleTarget {
             }
         }
         let saved = await MediaLibrary.shared.addImage(final, prefix: "Edited")
-        if saved != nil { Engagement.shared.onEditCompleted() }
+        let elapsed = Int64(Date().timeIntervalSince(started) * 1000)
+        if let saved {
+            AppAnalytics.exportCompleted(
+                editor: "photo",
+                elapsedMs: elapsed,
+                sizeKb: AppAnalytics.fileSizeKb(saved)
+            )
+            Engagement.shared.onEditCompleted()
+        } else {
+            AppAnalytics.exportFailed(editor: "photo", reason: "library_add_failed")
+            AppAnalytics.mediaSaveFailed(mediaType: "photo", reason: "library_add_failed")
+        }
         return saved
     }
 }

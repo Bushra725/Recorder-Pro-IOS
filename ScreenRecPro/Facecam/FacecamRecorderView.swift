@@ -50,6 +50,7 @@ struct FacecamRecorderView: View {
                             // Camera flip on top of the bubble (Android uses double-tap).
                             Button {
                                 SoundFx.tick()
+                                AppAnalytics.tap("btn_switch_camera", feature: AppAnalytics.Feature.facecam)
                                 cam.switchCamera()
                             } label: {
                                 Image(systemName: "arrow.triangle.2.circlepath.camera.fill")
@@ -81,7 +82,7 @@ struct FacecamRecorderView: View {
                 Text(L("ios_facecam_hint")).font(.caption).foregroundStyle(Brand.textMuted)
                     .multilineTextAlignment(.center).padding(.horizontal)
 
-                Button { recording ? stop() : start() } label: {
+                Button { AppAnalytics.tap(recording ? "btn_stop_recording" : "btn_record_facecam", feature: AppAnalytics.Feature.facecam); recording ? stop() : start() } label: {
                     Label(recording ? L("action_stop") : L("action_record"),
                           systemImage: recording ? "stop.fill" : "record.circle")
                 }
@@ -94,10 +95,15 @@ struct FacecamRecorderView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button { cam.stopSession(); player.pause(); Router.shared.closeFeature() } label: { Image(systemName: "xmark") }
+                    Button {
+                        AppAnalytics.tap("btn_close")
+                        if !recording, !saved { AppAnalytics.featureComplete(AppAnalytics.Feature.facecam, status: "cancelled", errorReason: "closed_without_export") }
+                        cam.stopSession(); player.pause(); Router.shared.closeFeature()
+                    } label: { Image(systemName: "xmark") }
                 }
             }
         }
+        .analyticsToolScreen(AppAnalytics.Screen.facecam, screenClass: "FacecamRecorderView", feature: AppAnalytics.Feature.facecam)
         .toast($notice)
         .overlay { if let busy { WorkingOverlay(message: busy, progress: progress) } }
         .task {
@@ -109,7 +115,7 @@ struct FacecamRecorderView: View {
         }
         .onDisappear { cam.stopSession(); player.pause() }
         .alert(L("trim_saved_title"), isPresented: $saved) {
-            Button(L("done"), role: .cancel) { Router.shared.closeFeature() }
+            Button(L("done"), role: .cancel) { AppAnalytics.tap("btn_saved_done"); Router.shared.closeFeature() }
         } message: { Text(L("ios_export_saved_body")) }
     }
 
@@ -141,18 +147,31 @@ struct FacecamRecorderView: View {
             Task { @MainActor in
                 busy = L("exporting")
                 progress = 0
+                let started = Date()
+                AppAnalytics.exportStarted(editor: "facecam", durationMs: 0, resolution: 0)
                 do {
                     let out = try await FacecamComposer.export(main: videoURL, camera: cameraURL,
                                                                cameraOffset: offset, center: center, size: size) { p in
                         Task { @MainActor in progress = p }
                     }
-                    _ = await MediaLibrary.shared.addVideo(from: out, move: true, prefix: "Facecam")
+                    let savedURL = await MediaLibrary.shared.addVideo(from: out, move: true, prefix: "Facecam")
+                    let elapsed = Int64(Date().timeIntervalSince(started) * 1000)
+                    if let savedURL {
+                        AppAnalytics.exportCompleted(
+                            editor: "facecam",
+                            elapsedMs: elapsed,
+                            sizeKb: AppAnalytics.fileSizeKb(savedURL)
+                        )
+                    } else {
+                        AppAnalytics.exportFailed(editor: "facecam", reason: "library_add_failed")
+                    }
                     Engagement.shared.onEditCompleted()
                     busy = nil; progress = nil
                     saved = true
                 } catch {
                     busy = nil; progress = nil
                     notice = L("export_failed")
+                    AppAnalytics.exportFailed(editor: "facecam", reason: "facecam_export_failed")
                 }
                 try? FileManager.default.removeItem(at: cameraURL)
             }
@@ -176,8 +195,11 @@ final class FacecamCamera: NSObject, ObservableObject, AVCaptureFileOutputRecord
     private var completion: ((URL?, TimeInterval) -> Void)?
 
     func configure() async {
-        guard await AVCaptureDevice.requestAccess(for: .video) else { return }
-        _ = await AVCaptureDevice.requestAccess(for: .audio)
+        let camOK = await AVCaptureDevice.requestAccess(for: .video)
+        AppAnalytics.permissionResult(permission: "camera", granted: camOK)
+        guard camOK else { return }
+        let micOK = await AVCaptureDevice.requestAccess(for: .audio)
+        AppAnalytics.permissionResult(permission: "microphone", granted: micOK)
         let ok = await installCamera(position: .front, includeMic: true)
         ready = ok
         isFront = true

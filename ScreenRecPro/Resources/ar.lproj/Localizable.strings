@@ -634,3 +634,9 @@
 "watermark_working_title" = "جارٍ إنهاء تسجيلك";
 "your_text" = "نصّك";
 "ios_facecam_switch" = "تبديل الكاميرا";
+
+/* Consent / push (added with GA4 + FCM integration) */
+"ios_privacy_options" = "خيارات الخصوصية";
+"ios_privacy_options_sub" = "تغيير خيارات الموافقة على الإعلانات";
+"ios_notifications" = "الإشعارات";
+"ios_notifications_sub" = "نصائح وميزات جديدة وعروض";

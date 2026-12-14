@@ -11,16 +11,45 @@ struct EditTabView: View {
     var body: some View {
         ScrollView {
             LazyVGrid(columns: columns, spacing: 12) {
-                tile("sparkles", L("edit_with_ai"), pro: true, highlight: true) { gated(.aiEdit, .aiEdit) }
-                tile("film", L("edit_video")) { purpose = .editVideo }
-                tile("scissors", L("trim_video")) { purpose = .trim }
-                tile("arrow.down.right.and.arrow.up.left", L("video_compress"), pro: true) { gated(.compress, .general) }
-                tile("square.stack.3d.up", L("merge_video")) { purpose = .merge }
-                tile("captions.bubble", L("auto_captions"), pro: true) { gated(.captions, .aiEdit) }
-                tile("photo", L("edit_photo")) { purpose = .editPhoto }
-                tile("photo.stack", L("video_to_gif"), pro: true) { gated(.gif, .general) }
-                tile("arrow.up.arrow.down.circle", L("file_transfer")) { purpose = .fileTransfer }
+                tile("sparkles", L("edit_with_ai"), pro: true, highlight: true) {
+                    AppAnalytics.uiTap(screen: "edit", target: "edit_ai")
+                    gated(.aiEdit, .aiEdit)
+                }
+                tile("film", L("edit_video")) {
+                    AppAnalytics.uiTap(screen: "edit", target: "edit_video")
+                    purpose = .editVideo
+                }
+                tile("scissors", L("trim_video")) {
+                    AppAnalytics.uiTap(screen: "edit", target: "trim")
+                    purpose = .trim
+                }
+                tile("arrow.down.right.and.arrow.up.left", L("video_compress"), pro: true) {
+                    AppAnalytics.uiTap(screen: "edit", target: "compress")
+                    gated(.compress, .general)
+                }
+                tile("square.stack.3d.up", L("merge_video")) {
+                    AppAnalytics.uiTap(screen: "edit", target: "merge")
+                    purpose = .merge
+                }
+                tile("captions.bubble", L("auto_captions"), pro: true) {
+                    AppAnalytics.uiTap(screen: "edit", target: "captions")
+                    gated(.captions, .aiEdit)
+                }
+                tile("photo", L("edit_photo")) {
+                    AppAnalytics.uiTap(screen: "edit", target: "edit_photo")
+                    purpose = .editPhoto
+                }
+                tile("photo.stack", L("video_to_gif"), pro: true) {
+                    AppAnalytics.uiTap(screen: "edit", target: "gif")
+                    gated(.gif, .general)
+                }
+                tile("arrow.up.arrow.down.circle", L("file_transfer")) {
+                    AppAnalytics.uiTap(screen: "edit", target: "file_transfer")
+                    purpose = .fileTransfer
+                }
                 tile("square.grid.2x2", L("other_apps")) {
+                    AppAnalytics.uiTap(screen: "edit", target: "other_apps")
+                    AdsManager.shared.suppressAppOpenBriefly()
                     UIApplication.shared.open(AppConfig.developerAppsURL)
                 }
             }
@@ -33,6 +62,9 @@ struct EditTabView: View {
                 purpose = nil
                 route(urls, for: p)
             }
+            .onAppear { AdsManager.shared.purgeOrphanedAdViews() }
+            .analyticsScreen(AppAnalytics.Screen.mediaPicker, screenClass: "MediaPickerSheet",
+                             feature: feature(for: p), entry: "home_card")
         }
         .sheet(isPresented: Binding(get: { !shareURLs.isEmpty }, set: { if !$0 { shareURLs = [] } })) {
             ShareSheet(items: shareURLs)
@@ -40,7 +72,23 @@ struct EditTabView: View {
     }
 
     private func gated(_ p: MediaPickerPurpose, _ reason: ProFeature) {
-        if store.hasPro { purpose = p } else { Router.shared.paywall = reason }
+        if store.hasPro { purpose = p } else { Router.shared.showPaywall(reason, from: "gate_\(p.rawValue)") }
+    }
+
+    private func feature(for p: MediaPickerPurpose) -> String {
+        switch p {
+        case .editVideo: return AppAnalytics.Feature.videoEditor
+        case .aiEdit: return AppAnalytics.Feature.aiEdit
+        case .captions: return AppAnalytics.Feature.captions
+        case .merge: return AppAnalytics.Feature.merge
+        case .trim: return AppAnalytics.Feature.trim
+        case .compress: return AppAnalytics.Feature.compress
+        case .gif: return AppAnalytics.Feature.gif
+        case .editPhoto, .brushPhoto: return AppAnalytics.Feature.photoEditor
+        case .fileTransfer: return AppAnalytics.Feature.fileTransfer
+        case .facecam: return AppAnalytics.Feature.facecam
+        case .importScreenshots: return AppAnalytics.Feature.screenshot
+        }
     }
 
     private func route(_ urls: [URL], for p: MediaPickerPurpose) {
@@ -56,8 +104,15 @@ struct EditTabView: View {
         case .trim: r.open(.trim(urls: [first], mode: .trim))
         case .compress: r.open(.trim(urls: urls, mode: .compress))
         case .gif: r.open(.trim(urls: [first], mode: .gif))
-        case .editPhoto, .brushPhoto: r.open(.photoEditor(first, startWithBrush: p == .brushPhoto))
-        case .fileTransfer: shareURLs = urls
+        case .editPhoto: r.open(.photoEditor(first, startWithBrush: false))
+        case .brushPhoto: r.open(.brush)
+        case .fileTransfer:
+            AppAnalytics.featureStart(AppAnalytics.Feature.fileTransfer)
+            AppAnalytics.featureStep(AppAnalytics.Feature.fileTransfer, step: 1, name: "files_selected")
+            AppAnalytics.featureStep(AppAnalytics.Feature.fileTransfer, step: 2, name: "share_sheet_opened")
+            AppAnalytics.featureComplete(AppAnalytics.Feature.fileTransfer, status: "success",
+                                         outputAction: "shared_external", dataTypes: "mixed", itemCount: urls.count)
+            shareURLs = urls
         case .facecam: r.open(.facecam(first))
         case .importScreenshots: break
         }

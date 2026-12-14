@@ -35,11 +35,17 @@ struct PhotoEditorView: View {
         .animation(.easeInOut(duration: 0.2), value: m.panel)
         .toast($m.notice)
         .overlay { if m.busy { WorkingOverlay(message: L("please_wait")) } }
+        .analyticsToolScreen(startWithBrush ? AppAnalytics.Screen.brush : AppAnalytics.Screen.photoEditor,
+                             screenClass: "PhotoEditorView", feature: AppAnalytics.Feature.photoEditor)
         .task { await m.load() }
         .confirmationDialog(L("leave_editor_title"), isPresented: $confirmLeave, titleVisibility: .visible) {
-            Button(L("save_to_gallery")) { Task { if await m.save() != nil { close() } } }
-            Button(L("discard"), role: .destructive) { close() }
-            Button(L("cancel"), role: .cancel) {}
+            Button(L("save_to_gallery")) { AppAnalytics.tap("btn_leave_save"); Task { if await m.save() != nil { close() } } }
+            Button(L("discard"), role: .destructive) {
+                AppAnalytics.tap("btn_leave_discard")
+                AppAnalytics.featureComplete(AppAnalytics.Feature.photoEditor, status: "cancelled", errorReason: "discarded")
+                close()
+            }
+            Button(L("cancel"), role: .cancel) { AppAnalytics.tap("btn_leave_cancel") }
         }
         .alert(L("add_text"), isPresented: $addingText) {
             TextField(L("your_text"), text: $draft)
@@ -50,7 +56,7 @@ struct PhotoEditorView: View {
             Button(L("cancel"), role: .cancel) {}
         }
         .alert(L("trim_saved_title"), isPresented: $showSaved) {
-            Button(L("done"), role: .cancel) { close() }
+            Button(L("done"), role: .cancel) { AppAnalytics.tap("btn_saved_done"); close() }
         } message: { Text(L("ios_export_saved_body")) }
     }
 
@@ -58,11 +64,18 @@ struct PhotoEditorView: View {
 
     private var topBar: some View {
         HStack {
-            Button { if m.hasEdits { confirmLeave = true } else { close() } } label: { Image(systemName: "xmark").font(.title3) }
+            Button {
+                AppAnalytics.tap("btn_close")
+                if m.hasEdits { confirmLeave = true } else {
+                    AppAnalytics.featureComplete(AppAnalytics.Feature.photoEditor, status: "cancelled", errorReason: "closed_without_export")
+                    close()
+                }
+            } label: { Image(systemName: "xmark").font(.title3) }
             Spacer()
             Text(startWithBrush ? L("tool_brush") : L("edit_photo")).font(.headline)
             Spacer()
             Button {
+                AppAnalytics.tap("btn_save")
                 Task { if await m.save() != nil { showSaved = true } }
             } label: {
                 Text(L("save")).font(.subheadline.bold())
@@ -124,8 +137,9 @@ struct PhotoEditorView: View {
                       let item = m.texts.first(where: { $0.id == id }) else { return }
                 if m.pinchBaseSize == nil { m.pinchBaseSize = item.size }
                 let base = m.pinchBaseSize ?? item.size
+                let minSize = TextItem.size(forPoints: 24, frameHeight: frame.height)
                 m.updateText(id, staged: true) {
-                    $0.size = min(0.55, max(0.02, base * Double(scale)))
+                    $0.size = min(0.55, max(minSize, base * Double(scale)))
                 }
             }
             .onEnded { _ in m.pinchBaseSize = nil }
@@ -372,19 +386,27 @@ private struct PhotoTextItemView: View {
     @State private var handleOrigin: CGPoint?
 
     var body: some View {
-        let image = TextRenderer.image(for: item, frameHeight: frame.height * UIScreen.main.scale)
+        let scale = UIScreen.main.scale
+        let image = TextRenderer.image(
+            for: item,
+            frameHeight: frame.height * scale,
+            frameWidth: frame.width * scale
+        )
         let selected = m.selectedTextID == item.id
-        let w = max(44, image.size.width / UIScreen.main.scale)
-        let h = max(44, image.size.height / UIScreen.main.scale)
+        let drawW = image.size.width / scale
+        let drawH = image.size.height / scale
+        let w = max(44, drawW)
+        let h = max(44, drawH)
+        let minSize = TextItem.size(forPoints: 24, frameHeight: frame.height)
         ZStack {
             Image(uiImage: image)
                 .resizable()
-                .frame(width: image.size.width / UIScreen.main.scale,
-                       height: image.size.height / UIScreen.main.scale)
+                .frame(width: drawW, height: drawH)
             if selected {
                 RoundedRectangle(cornerRadius: 4)
                     .stroke(Brand.accent, style: StrokeStyle(lineWidth: 1.5, dash: [5, 3]))
                     .frame(width: w + 8, height: h + 8)
+                    .allowsHitTesting(false)
                 Button {
                     m.deleteText(item.id)
                 } label: {
@@ -392,17 +414,18 @@ private struct PhotoTextItemView: View {
                         .font(.title3)
                         .foregroundStyle(.white, Brand.record)
                 }
-                .offset(x: w / 2 + 4, y: -h / 2 - 4)
+                .offset(x: w / 2 + 6, y: -h / 2 - 6)
                 // Bottom-trailing handle: drag with one finger to enlarge / shrink.
                 Circle()
                     .fill(Color.white)
-                    .frame(width: 22, height: 22)
+                    .frame(width: 28, height: 28)
                     .overlay(Circle().stroke(Brand.primary, lineWidth: 2))
                     .overlay(Image(systemName: "arrow.up.left.and.arrow.down.right")
-                        .font(.system(size: 9, weight: .bold))
+                        .font(.system(size: 10, weight: .bold))
                         .foregroundStyle(Brand.primary))
-                    .offset(x: w / 2 + 4, y: h / 2 + 4)
-                    .gesture(DragGesture(minimumDistance: 0)
+                    .contentShape(Circle().scale(1.6))
+                    .offset(x: w / 2 + 6, y: h / 2 + 6)
+                    .highPriorityGesture(DragGesture(minimumDistance: 0)
                         .onChanged { g in
                             if handleBase == nil {
                                 handleBase = item.size
@@ -410,20 +433,21 @@ private struct PhotoTextItemView: View {
                                 m.selectedTextID = item.id
                             }
                             guard let base = handleBase else { return }
-                            let delta = (g.translation.width + g.translation.height) / max(120, min(frame.width, frame.height) * 0.35)
+                            let delta = (g.translation.width + g.translation.height)
+                                / max(100, min(frame.width, frame.height) * 0.32)
                             m.updateText(item.id, staged: true) {
-                                $0.size = min(0.55, max(0.02, base * Double(1 + delta)))
+                                $0.size = min(0.55, max(minSize, base * Double(1 + delta)))
                             }
                         }
                         .onEnded { _ in handleBase = nil; handleOrigin = nil })
             }
         }
-        .frame(width: w + 24, height: h + 24)
+        .frame(width: w + 28, height: h + 28)
         .contentShape(Rectangle())
         .rotationEffect(.degrees(item.rotation))
         .position(x: item.x * frame.width, y: item.y * frame.height)
-        .highPriorityGesture(
-            DragGesture(minimumDistance: 3)
+        .gesture(
+            DragGesture(minimumDistance: 4)
                 .onChanged { g in
                     if dragOrigin == nil {
                         dragOrigin = CGPoint(x: item.x, y: item.y)
@@ -431,9 +455,11 @@ private struct PhotoTextItemView: View {
                         m.panel = item.kind == .sticker ? .sticker : .text
                     }
                     guard let origin = dragOrigin else { return }
+                    let halfW = Double((drawW / 2) / max(1, frame.width))
+                    let halfH = Double((drawH / 2) / max(1, frame.height))
                     m.updateText(item.id, staged: true) {
-                        $0.x = min(0.95, max(0.05, origin.x + g.translation.width / frame.width))
-                        $0.y = min(0.95, max(0.05, origin.y + g.translation.height / frame.height))
+                        $0.x = min(1 - halfW, max(halfW, origin.x + g.translation.width / frame.width))
+                        $0.y = min(1 - halfH, max(halfH, origin.y + g.translation.height / frame.height))
                     }
                 }
                 .onEnded { _ in dragOrigin = nil }

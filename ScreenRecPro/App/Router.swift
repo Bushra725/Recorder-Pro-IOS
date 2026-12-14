@@ -35,6 +35,7 @@ enum Route: Identifiable {
     case player(URL)
     case photoViewer(URL)
     case photoEditor(URL, startWithBrush: Bool)
+    case brush          // Android BrushService toolbar — in-app canvas on iOS
     case facecam(URL)
     case trash
 
@@ -45,6 +46,7 @@ enum Route: Identifiable {
         case .player(let u): return "player\(u)"
         case .photoViewer(let u): return "photo\(u)"
         case .photoEditor(let u, let b): return "photoedit\(u)\(b)"
+        case .brush: return "brush"
         case .facecam(let u): return "facecam\(u)"
         case .trash: return "trash"
         }
@@ -59,6 +61,35 @@ final class Router: ObservableObject {
 
     func open(_ r: Route) {
         SoundFx.tapHaptic()
+        AdsManager.shared.purgeOrphanedAdViews()
+        // GA4 funnel: feature_start (tools) / select_content (viewers) — the
+        // destination view then logs its own screen_view.
+        switch r {
+        case .studio(let urls, let mode):
+            AppAnalytics.featureStart(AppAnalytics.feature(for: mode))
+            AppAnalytics.featureStep(AppAnalytics.feature(for: mode), step: 1,
+                                     name: urls.count > 1 ? "files_selected" : "file_selected")
+        case .trim(let urls, let mode):
+            AppAnalytics.featureStart(AppAnalytics.feature(for: mode))
+            AppAnalytics.featureStep(AppAnalytics.feature(for: mode), step: 1,
+                                     name: urls.count > 1 ? "files_selected" : "file_selected")
+        case .photoEditor(_, let brush):
+            AppAnalytics.featureStart(AppAnalytics.Feature.photoEditor)
+            AppAnalytics.featureStep(AppAnalytics.Feature.photoEditor, step: 1,
+                                     name: brush ? "file_selected_brush" : "file_selected")
+        case .facecam:
+            AppAnalytics.featureStart(AppAnalytics.Feature.facecam)
+            AppAnalytics.featureStep(AppAnalytics.Feature.facecam, step: 1, name: "file_selected")
+        case .brush:
+            AppAnalytics.featureStart(AppAnalytics.Feature.brush)
+            AppAnalytics.featureStep(AppAnalytics.Feature.brush, step: 1, name: "canvas_opened")
+        case .player:
+            AppAnalytics.mediaOpened(mediaType: "video")
+        case .photoViewer:
+            AppAnalytics.mediaOpened(mediaType: "photo")
+        case .trash:
+            AppAnalytics.selectContent(type: "menu_item", itemId: "menu_trash")
+        }
         route = r
     }
 
@@ -68,6 +99,14 @@ final class Router: ObservableObject {
         onMain(after: 0.45) {
             AdsManager.shared.showReturnInterstitial()
         }
+    }
+
+    /// Opens the paywall and logs where it was launched from
+    /// (`view_promotion.creative_slot` is logged by the paywall itself).
+    func showPaywall(_ reason: ProFeature, from itemId: String) {
+        AppAnalytics.selectContent(type: "button", itemId: itemId, feature: AppAnalytics.Feature.subscription,
+                                   value: "locked_\(reason.rawValue)")
+        paywall = reason
     }
 }
 

@@ -44,11 +44,25 @@ struct HomeView: View {
 
             Group {
                 switch tab {
-                case .video: VideoTabView(onRecord: { startRecording() })
-                case .photo: PhotoTabView(onImport: { pickerPurpose = .importScreenshots })
-                case .edit: EditTabView()
-                case .settings: SettingsView(onOpenLanguages: { showLanguages = true },
-                                             onOpenAchievements: { showAchievements = true })
+                case .video:
+                    VideoTabView(onRecord: { startRecording() })
+                        .analyticsScreen(AppAnalytics.Screen.homeVideo, screenClass: "HomeView.VideoTab", entry: tabEntry)
+                case .photo:
+                    PhotoTabView(onImport: {
+                        AppAnalytics.tap("btn_import_screenshots")
+                        pickerPurpose = .importScreenshots
+                    })
+                    .analyticsScreen(AppAnalytics.Screen.homePhoto, screenClass: "HomeView.PhotoTab", entry: tabEntry)
+                case .edit:
+                    EditTabView()
+                        .analyticsScreen(AppAnalytics.Screen.homeEdit, screenClass: "HomeView.EditTab", entry: tabEntry)
+                case .settings:
+                    SettingsView(
+                        onOpenLanguages: { showLanguages = true },
+                        onOpenAchievements: { showAchievements = true },
+                        nativeAdsActive: true
+                    )
+                    .analyticsScreen(AppAnalytics.Screen.settings, screenClass: "SettingsView", entry: tabEntry)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -65,52 +79,99 @@ struct HomeView: View {
             library.reload()
             if !prefs.firstRecordPromptShown && prefs.totalRecordings == 0 { showFirstPrompt = true }
         }
+        .onChange(of: tab) { newTab in
+            // Leaving Settings can leave a GADMediaView floating on the window
+            // (shows as BMI / Test mode / OPEN over Compress & Merge pickers).
+            if newTab != .settings {
+                AdsManager.shared.purgeOrphanedAdViews()
+            }
+        }
         .onChange(of: router.route == nil) { closed in
             if closed { AdsManager.shared.maybeShowOwedInterstitial() }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .srpOpenTab)) { note in
+            // Push / In-App Messaging deep links.
+            tabEntry = "deep_link"
+            switch note.object as? String {
+            case "settings": tab = .settings
+            case "edit": tab = .edit
+            case "record": tab = .video; if !rec.isBusy { showRecordSheet = true }
+            default: break
+            }
+        }
     }
+
+    /// `screen_view.entry_method` for the next tab change.
+    @State private var tabEntry = "cold_launch"
 
     private func withSheets<V: View>(_ content: V) -> some View {
         content
         .sheet(isPresented: $showRecordSheet) {
             // Chained presentations wait for the sheet to finish dismissing.
-            RecordSheet(onRecord: { showRecordSheet = false; onMain(after: 0.5) { startRecording() } },
-                        onRegion: { showRecordSheet = false; onMain(after: 0.5) { showRegion = true } },
-                        onTimed: { showRecordSheet = false; onMain(after: 0.5) { showTimed = true } },
-                        onLive: { showRecordSheet = false; onMain(after: 0.5) { showLiveInfo = true } })
+            RecordSheet(onRecord: { AppAnalytics.tap("btn_mode_full_screen", feature: AppAnalytics.Feature.recording)
+                                    showRecordSheet = false; onMain(after: 0.5) { startRecording() } },
+                        onRegion: { AppAnalytics.tap("btn_mode_region", feature: AppAnalytics.Feature.recording)
+                                    showRecordSheet = false; onMain(after: 0.5) { showRegion = true } },
+                        onTimed: { AppAnalytics.tap("btn_mode_timed", feature: AppAnalytics.Feature.recording)
+                                   showRecordSheet = false; onMain(after: 0.5) { showTimed = true } },
+                        onLive: { AppAnalytics.tap("btn_mode_live", feature: AppAnalytics.Feature.recording)
+                                  showRecordSheet = false; onMain(after: 0.5) { showLiveInfo = true } })
                 .presentationDetents([.medium])
+                .analyticsScreen(AppAnalytics.Screen.recordSheet, screenClass: "RecordSheet",
+                                 feature: AppAnalytics.Feature.recording, entry: "home_card")
         }
         .sheet(isPresented: $showTimed) {
             TimedRecordingSheet { seconds in
+                AppAnalytics.selectContent(type: "chip", itemId: "chip_timed_limit",
+                                           feature: AppAnalytics.Feature.recording, value: "\(seconds)s")
                 showTimed = false
                 onMain(after: 0.5) { startRecording(limit: seconds) }
             }
             .presentationDetents([.medium])
+            .analyticsScreen(AppAnalytics.Screen.timedSheet, screenClass: "TimedRecordingSheet",
+                             feature: AppAnalytics.Feature.recording, entry: "sheet")
         }
         .sheet(isPresented: $showAudio) {
             AudioChoiceSheet {
+                AppAnalytics.tap("btn_start_recording", feature: AppAnalytics.Feature.recording,
+                                 value: prefs.audioSource.lowercased())
                 showAudio = false
                 let limit = pendingLimit, region = pendingRegion
                 pendingLimit = 0
                 pendingRegion = nil
                 // The system broadcast sheet cannot present while ours is dismissing.
-                onMain(after: 0.6) { rec.start(limitSeconds: limit, region: region) }
+                onMain(after: 0.6) { rec.start(limitSeconds: limit, region: region, source: "home") }
             }
             .presentationDetents([.large])
+            .analyticsScreen(AppAnalytics.Screen.audioSheet, screenClass: "AudioChoiceSheet",
+                             feature: AppAnalytics.Feature.recording, entry: "sheet")
         }
         .fullScreenCover(isPresented: $showRegion) {
             RegionPickerView { region in
+                AppAnalytics.tap(region == nil ? "btn_cancel" : "btn_start_recording",
+                                 feature: AppAnalytics.Feature.recording, value: region == nil ? "none" : "region")
                 showRegion = false
                 if let region { onMain(after: 0.6) { startRecording(region: region) } }
             }
+            .analyticsScreen(AppAnalytics.Screen.regionPicker, screenClass: "RegionPickerView",
+                             feature: AppAnalytics.Feature.recording, entry: "sheet")
         }
-        .sheet(isPresented: $showAchievements) { AchievementsSheet() }
-        .sheet(isPresented: $showLanguages) { LanguagePicker() }
+        .sheet(isPresented: $showAchievements) {
+            AchievementsSheet()
+                .analyticsScreen(AppAnalytics.Screen.achievements, screenClass: "AchievementsSheet", entry: "menu")
+        }
+        .sheet(isPresented: $showLanguages) {
+            LanguagePicker()
+                .analyticsScreen(AppAnalytics.Screen.language, screenClass: "LanguagePicker", entry: "menu")
+        }
         .sheet(item: $pickerPurpose) { purpose in
             MediaPickerSheet(purpose: purpose) { urls in
                 pickerPurpose = nil
                 handlePicked(urls, purpose: purpose)
             }
+            .analyticsScreen(AppAnalytics.Screen.mediaPicker, screenClass: "MediaPickerSheet",
+                             feature: purpose == .facecam ? AppAnalytics.Feature.facecam : AppAnalytics.Feature.navigation,
+                             entry: "home_card")
         }
         .sheet(item: $router.paywall) { reason in PaywallView(reason: reason) }
         .sheet(isPresented: Binding(get: { !shareItems.isEmpty }, set: { if !$0 { shareItems = [] } })) {
@@ -127,8 +188,9 @@ struct HomeView: View {
             Text(["ios_tut_1", "ios_tut_2", "ios_tut_3", "ios_tut_4", "ios_tut_5", "ios_tut_6"].map { L($0) }.joined(separator: "\n\n"))
         }
         .alert(L("first_video_title"), isPresented: $showFirstPrompt) {
-            Button(L("start_recording")) { prefs.firstRecordPromptShown = true; onMain(after: 0.4) { startRecording() } }
-            Button(L("maybe_later"), role: .cancel) { prefs.firstRecordPromptShown = true }
+            Button(L("start_recording")) { AppAnalytics.tap("btn_first_prompt_record", feature: AppAnalytics.Feature.recording)
+                                          prefs.firstRecordPromptShown = true; onMain(after: 0.4) { startRecording() } }
+            Button(L("maybe_later"), role: .cancel) { AppAnalytics.tap("btn_first_prompt_later"); prefs.firstRecordPromptShown = true }
         } message: { Text(L("ios_first_video_body")) }
         .alert(L("action_screenshot"), isPresented: $showScreenshotHint) {
             Button(L("start_recording")) { onMain(after: 0.4) { startRecording() } }
@@ -146,14 +208,17 @@ struct HomeView: View {
             get: { post.lastVideo != nil && router.route == nil },
             set: { if !$0 { post.lastVideo = nil } })) {
             Button(L("edit_video")) {
+                AppAnalytics.tap("btn_result_edit_video", feature: AppAnalytics.Feature.recording)
                 if let url = post.lastVideo { router.open(.studio(urls: [url], mode: .edit)) }
                 post.lastVideo = nil
             }
             Button(L("share")) {
+                AppAnalytics.tap("btn_result_share", feature: AppAnalytics.Feature.recording)
                 if let url = post.lastVideo { shareItems = [url] }
                 post.lastVideo = nil
             }
             Button(L("save"), role: .cancel) {
+                AppAnalytics.tap("btn_result_save", feature: AppAnalytics.Feature.recording)
                 post.lastVideo = nil
                 Engagement.shared.maybeRequestReview()
             }
@@ -162,34 +227,61 @@ struct HomeView: View {
             get: { post.lastScreenshot != nil && post.lastVideo == nil && router.route == nil },
             set: { if !$0 { post.lastScreenshot = nil } })) {
             Button(L("edit_photo")) {
+                AppAnalytics.tap("btn_result_edit_photo", feature: AppAnalytics.Feature.screenshot)
                 if let url = post.lastScreenshot { router.open(.photoEditor(url, startWithBrush: false)) }
                 post.lastScreenshot = nil
             }
-            Button(L("not_now"), role: .cancel) { post.lastScreenshot = nil }
+            Button(L("not_now"), role: .cancel) { AppAnalytics.tap("btn_result_not_now"); post.lastScreenshot = nil }
         } message: { Text(L("ios_screenshot_saved_body")) }
     }
 
     // MARK: - Pieces
 
     private var topBar: some View {
-        HStack {
+        HStack(spacing: 6) {
             Text(L("app_name"))
                 .font(.system(size: 26, weight: .bold, design: .rounded))
                 .foregroundStyle(Brand.primary)
+            // Temporary tiny chips — cool-down reset + FCM/FID copy (debug builds).
+            #if DEBUG
+            debugChip(
+                title: AdsManager.shared.debugInterstitialCooldownRemaining > 0
+                    ? "CD \(AdsManager.shared.debugInterstitialCooldownRemaining)s"
+                    : "CD✓"
+            ) {
+                AdsManager.shared.debugResetInterstitialCooldown()
+                rec.notice = "Interstitial cool-down reset"
+            }
+            debugChip(title: "FCM") {
+                let token = PushManager.shared.fcmToken
+                    ?? UserDefaults.standard.string(forKey: "fcm_token")
+                    ?? ""
+                if token.isEmpty {
+                    rec.notice = "FCM token not ready"
+                } else {
+                    UIPasteboard.general.string = token
+                    let short = token.count > 12 ? String(token.prefix(8)) + "…" : token
+                    rec.notice = "FCM copied: \(short)"
+                }
+            }
+            #endif
             Spacer()
-            Button { SoundFx.tick(); tab = .settings } label: {
+            Button { SoundFx.tick(); AppAnalytics.tap("btn_settings"); tabEntry = "top_bar"; tab = .settings } label: {
                 Image(systemName: "gearshape").font(.title3)
             }
             .padding(.trailing, 6)
             Menu {
-                Button(L("how_to_record")) { showTutorial = true }
-                Button(L("achievements")) { showAchievements = true }
-                Button(L("language")) { showLanguages = true }
+                Button(L("how_to_record")) { AppAnalytics.selectContent(type: "menu_item", itemId: "menu_how_to_record"); showTutorial = true }
+                Button(L("achievements")) { AppAnalytics.selectContent(type: "menu_item", itemId: "menu_achievements"); showAchievements = true }
+                Button(L("language")) { AppAnalytics.selectContent(type: "menu_item", itemId: "menu_language"); showLanguages = true }
                 Button(L("setting_trash")) { router.open(.trash) }
-                Button(L("send_feedback")) { Feedback.email() }
-                Button(L("share_app")) { shareItems = [AppConfig.appStoreURL] }
+                Button(L("send_feedback")) { AppAnalytics.selectContent(type: "menu_item", itemId: "menu_send_feedback"); Feedback.email() }
+                Button(L("share_app")) {
+                    AppAnalytics.appShared(source: "home")
+                    shareItems = [AppConfig.appStoreURL]
+                }
                 if !store.isPurchased {
-                    Button(L("upgrade_to_pro")) { router.paywall = .general }
+                    Button(L("upgrade_to_pro")) { router.showPaywall(.general, from: "menu_upgrade_to_pro") }
                 }
             } label: {
                 Image(systemName: "ellipsis.circle").font(.title3)
@@ -200,25 +292,43 @@ struct HomeView: View {
         .padding(.vertical, 10)
     }
 
+    #if DEBUG
+    /// Compact chip next to the title — temporary QA only.
+    private func debugChip(title: String, action: @escaping () -> Void) -> some View {
+        Button {
+            SoundFx.tick()
+            action()
+        } label: {
+            Text(title)
+                .font(.system(size: 9, weight: .bold, design: .rounded))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 3)
+                .background(Brand.primary.opacity(0.75), in: Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+    #endif
+
     private var toolsRow: some View {
         HStack {
             ToolCircle(icon: "scribble.variable", label: L("tool_brush"), selected: false) {
-                // iOS cannot draw over other apps: the brush works on your latest screenshot.
-                if let latest = library.photos.first {
-                    router.open(.photoEditor(latest.url, startWithBrush: true))
-                } else {
-                    pickerPurpose = .brushPhoto
-                }
+                // iOS cannot draw over other apps — open the same 2×5 tool panel on a canvas.
+                AppAnalytics.tap("btn_tool_brush")
+                router.open(.brush)
             }
             ToolCircle(icon: "person.crop.rectangle", label: L("tool_facecam"), selected: false) {
+                AppAnalytics.tap("btn_tool_facecam")
                 pickerPurpose = .facecam
             }
             ToolCircle(icon: "camera.viewfinder", label: L("action_screenshot"), selected: false) {
-                if rec.isBusy { rec.screenshot() } else { showScreenshotHint = true }
+                AppAnalytics.tap("btn_tool_screenshot", value: rec.isBusy ? "recording" : "idle")
+                if rec.isBusy { rec.screenshot(source: "home") } else { showScreenshotHint = true }
             }
             ToolCircle(icon: "platter.2.filled.iphone",
                        label: L("ios_tool_live_controls"), selected: prefs.liveControls) {
                 prefs.liveControls.toggle()
+                AppAnalytics.toggle("toggle_live_controls", on: prefs.liveControls)
                 rec.notice = prefs.liveControls ? L("ios_live_controls_on") : L("ios_live_controls_off")
             }
         }
@@ -232,6 +342,7 @@ struct HomeView: View {
             tabButton(.photo, icon: "photo", selectedIcon: "photo.fill", label: L("tab_photo"))
             Button {
                 SoundFx.tapHaptic()
+                AppAnalytics.tap(rec.isBusy ? "btn_stop_recording" : "btn_new_capture", feature: AppAnalytics.Feature.recording)
                 if rec.isBusy { rec.stop() } else { showRecordSheet = true }
             } label: {
                 ZStack {
@@ -254,6 +365,13 @@ struct HomeView: View {
     private func tabButton(_ t: Tab, icon: String, selectedIcon: String, label: String) -> some View {
         Button {
             SoundFx.tick()
+            if tab == .settings && t != .settings {
+                AdsManager.shared.purgeOrphanedAdViews()
+            }
+            if tab != t {
+                AppAnalytics.tab(t == .video ? "tab_video" : t == .photo ? "tab_photo" : t == .edit ? "tab_edit" : "tab_settings")
+                tabEntry = "bottom_nav"
+            }
             tab = t
         } label: {
             VStack(spacing: 3) {
@@ -270,6 +388,7 @@ struct HomeView: View {
         if tab != .video {
             Button {
                 SoundFx.tapHaptic()
+                AppAnalytics.tap(rec.isBusy ? "btn_stop_recording" : "btn_record_fab", feature: AppAnalytics.Feature.recording)
                 if rec.isBusy { rec.stop() } else { startRecording() }
             } label: {
                 Image(systemName: rec.isBusy ? "stop.fill" : "record.circle.fill")
@@ -298,7 +417,7 @@ struct HomeView: View {
     private func handlePicked(_ urls: [URL], purpose: MediaPickerPurpose) {
         guard let first = urls.first else { return }
         switch purpose {
-        case .brushPhoto: router.open(.photoEditor(first, startWithBrush: true))
+        case .brushPhoto: router.open(.brush)
         case .facecam: router.open(.facecam(first))
         case .importScreenshots:
             Task {
@@ -320,6 +439,7 @@ struct HomeView: View {
         case .player(let url): PlayerView(url: url)
         case .photoViewer(let url): PhotoViewerView(url: url)
         case .photoEditor(let url, let brush): PhotoEditorView(url: url, startWithBrush: brush)
+        case .brush: BrushCanvasView()
         case .facecam(let url): FacecamRecorderView(videoURL: url)
         case .trash: TrashView()
         }
@@ -339,8 +459,10 @@ struct RecordingBanner: View {
             Button { rec.status == .paused ? rec.resume() : rec.pause() } label: {
                 Image(systemName: rec.status == .paused ? "play.fill" : "pause.fill")
             }
-            Button { rec.screenshot() } label: { Image(systemName: "camera.fill") }
-            Button { rec.stop() } label: { Image(systemName: "stop.fill").foregroundStyle(Brand.record) }
+            Button { rec.screenshot(source: "recording_banner") } label: { Image(systemName: "camera.fill") }
+            Button { AppAnalytics.tap("btn_stop_recording", feature: AppAnalytics.Feature.recording); rec.stop() } label: {
+                Image(systemName: "stop.fill").foregroundStyle(Brand.record)
+            }
         }
         .font(.title3)
         .padding(.horizontal, 16)
@@ -416,6 +538,7 @@ enum Feedback {
             .addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
         if let url = URL(string: "mailto:\(AppConfig.supportEmail)?subject=\(subject)&body=\(body)") {
             AdsManager.shared.suppressAppOpenBriefly()
+            AppAnalytics.tap("btn_send_feedback", value: "mail")
             UIApplication.shared.open(url)
         }
     }
