@@ -51,11 +51,23 @@ final class SampleHandler: RPBroadcastSampleHandler {
     // MARK: misc
     private let events = DarwinObserver()
     private var heartbeat: DispatchSourceTimer?
+    private var memoryPressure: DispatchSourceMemoryPressure?
     private var exitRequested = false   // main thread only
     private var limitHit = false        // writer queue only
     private let motion = CMMotionManager()
     private var lastShakeAt: Date?
     private lazy var ciContext = CIContext(options: [.cacheIntermediates: false])
+
+    /// Elapsed ms from App Group clocks (avoid importing ActivityKit LiveClock here).
+    private func elapsedMs() -> Int {
+        let d = AppGroup.defaults
+        let started = d.double(forKey: SharedKeys.liveStartedAt)
+        guard started > 0 else { return 0 }
+        let pausedTotal = d.double(forKey: SharedKeys.livePausedTotal)
+        let pausedAt = d.double(forKey: SharedKeys.livePausedAt)
+        let end = pausedAt > 0 ? pausedAt : Date().timeIntervalSince1970
+        return Int(max(0, end - started - pausedTotal) * 1000)
+    }
 
     // MARK: - Lifecycle
 
@@ -112,12 +124,14 @@ final class SampleHandler: RPBroadcastSampleHandler {
         if d.bool(forKey: SharedKeys.shakeToStop) { startShakeDetection() }
         let pressure = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
         pressure.setEventHandler { [weak self] in
-            self?.queueExtensionAnalytics(
+            guard let self else { return }
+            self.queueExtensionAnalytics(
                 name: "extension_memory_warning",
-                ["elapsed_ms": Int(LiveClock.elapsed() * 1000)]
+                ["elapsed_ms": self.elapsedMs()]
             )
         }
         pressure.resume()
+        memoryPressure = pressure
         DarwinEvent.started.post()
     }
 
@@ -342,7 +356,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
             name: "extension_terminated",
             [
                 "reason": limitHit ? "timer" : "user_stop",
-                "elapsed_ms": Int(LiveClock.elapsed() * 1000)
+                "elapsed_ms": elapsedMs()
             ]
         )
         queue.async {
@@ -362,6 +376,8 @@ final class SampleHandler: RPBroadcastSampleHandler {
         finalized = true
         DispatchQueue.main.async {
             self.heartbeat?.cancel()
+            self.memoryPressure?.cancel()
+            self.memoryPressure = nil
             self.motion.stopAccelerometerUpdates()
         }
 

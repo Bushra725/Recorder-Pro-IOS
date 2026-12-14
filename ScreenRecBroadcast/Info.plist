@@ -20,6 +20,10 @@
 	<string>$(MARKETING_VERSION)</string>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
+	<!-- Required when the system broadcast sheet has Microphone On; without it
+	     ReplayKit aborts with "Attempted to start an invalid broadcast session". -->
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Adds your voice to screen recordings when Microphone is on.</string>
 	<key>NSExtension</key>
 	<dict>
 		<key>NSExtensionPointIdentifier</key>
