@@ -640,3 +640,6 @@
 "ios_privacy_options_sub" = "Einwilligung für Werbung ändern";
 "ios_notifications" = "Benachrichtigungen";
 "ios_notifications_sub" = "Tipps, neue Funktionen und Angebote";
+
+"ios_broadcast_screenshot_saved" = "Screenshot gespeichert. Öffne ScreenRec Pro, um ihn anzusehen.";
+"ios_screenshot_switch_hint" = "Wechsle zum Bildschirm, den du aufnehmen willst – der Screenshot wird kurz nach dem Start gemacht.";

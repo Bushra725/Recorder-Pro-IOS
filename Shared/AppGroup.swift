@@ -53,6 +53,7 @@ enum SharedKeys {
     static let pendingLimitSeconds = "pending_limit_s"
     static let pendingRegion = "pending_region"     // "x,y,w,h" normalised, or ""
     static let pendingRequestedAt = "pending_req_at"
+    static let pendingScreenshotOnly = "pending_shot_only"   // Bool: capture one frame, then stop
 
     // live state, written by the extension
     static let liveStatus = "live_status"           // idle | recording | paused

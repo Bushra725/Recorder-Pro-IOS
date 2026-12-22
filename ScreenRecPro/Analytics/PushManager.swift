@@ -40,7 +40,34 @@ final class PushManager: NSObject {
         guard !promptScheduled else { return }
         promptScheduled = true
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
-            self?.requestAuthorizationNow()
+            Task { @MainActor in self?.requestWhenQuiet(retriesLeft: 20) }
+        }
+    }
+
+    /// Only ask when nothing else is going on: app active, no recording or
+    /// capture request pending, no sheet / alert / system picker presented,
+    /// no full-screen ad. Otherwise look again in 30 s. A permission dialog
+    /// that lands on top of the broadcast sheet or the microphone prompt makes
+    /// iOS auto-deny one of them.
+    @MainActor
+    private func requestWhenQuiet(retriesLeft: Int) {
+        let root = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap(\.windows)
+            .first(where: \.isKeyWindow)?.rootViewController
+        let quiet = UIApplication.shared.applicationState == .active
+            && !RecordingController.shared.isBusy
+            && !RecordingController.shared.captureRequestPending
+            && !AdsManager.shared.isFullscreenActive
+            && Router.shared.route == nil
+            && Router.shared.paywall == nil
+            && root?.presentedViewController == nil
+        if quiet {
+            requestAuthorizationNow()
+        } else if retriesLeft > 0 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 30) { [weak self] in
+                Task { @MainActor in self?.requestWhenQuiet(retriesLeft: retriesLeft - 1) }
+            }
         }
     }
 

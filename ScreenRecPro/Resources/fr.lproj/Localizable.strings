@@ -640,3 +640,6 @@
 "ios_privacy_options_sub" = "Modifier vos choix de consentement publicitaire";
 "ios_notifications" = "Notifications";
 "ios_notifications_sub" = "Astuces, nouveautés et offres";
+
+"ios_broadcast_screenshot_saved" = "Capture enregistrée. Ouvrez ScreenRec Pro pour la voir.";
+"ios_screenshot_switch_hint" = "Passez à l'écran à capturer : la capture est prise un instant après le démarrage.";

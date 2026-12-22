@@ -330,8 +330,7 @@ struct HomeView: View {
                 if rec.isBusy {
                     rec.screenshot(source: "home")
                 } else {
-                    // Idle: do not open Photos — guide user to record, then capture.
-                    showScreenshotHint = true
+                    rec.screenshotCapture(source: "home")
                 }
             }
             ToolCircle(icon: "platter.2.filled.iphone",

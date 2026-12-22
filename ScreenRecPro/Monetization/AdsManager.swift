@@ -35,7 +35,7 @@ final class AdsManager: NSObject, ObservableObject {
     private var appOpen: AppOpenAd?
     private var appOpenLoadedAt: Date?
     private var loadingAppOpen = false
-    private var loadingInterstitials = 0
+    private var loadingInterstitialUnits: Set<String> = []
     private var loadingRewardedInterstitial = false
 
     private var featureExits = 0
@@ -177,9 +177,10 @@ final class AdsManager: NSObject, ObservableObject {
 
     func preload() {
         guard adsAllowed else { return }
-        if rc.interstitialEnabled, interstitials.count + loadingInterstitials < 2 {
-            if interstitials.count + loadingInterstitials == 0 { loadInterstitial(AdConfig.interstitial1) }
-            if interstitials.count + loadingInterstitials < 2 { loadInterstitial(AdConfig.interstitial2) }
+        if rc.interstitialEnabled {
+            // Pool of two, one per unit; loadInterstitial() is a no-op when the slot is taken or loading.
+            if !interstitials.contains(where: { $0.adUnitID == AdConfig.interstitial1 }) { loadInterstitial(AdConfig.interstitial1) }
+            if !interstitials.contains(where: { $0.adUnitID == AdConfig.interstitial2 }) { loadInterstitial(AdConfig.interstitial2) }
         }
         if rc.rewardedEnabled, rewarded == nil, !rewardedLoading { loadRewarded() }
         if rc.rewardedInterstitialEnabled, rewardedInterstitial == nil, !loadingRewardedInterstitial { loadRewardedInterstitial() }
@@ -217,18 +218,23 @@ final class AdsManager: NSObject, ObservableObject {
     // MARK: - Loading
 
     private func loadInterstitial(_ unit: String) {
+        // One request per free pool slot (pool size 2); never while a retry for this unit is pending.
+        guard adsAllowed, rc.interstitialEnabled,
+              interstitials.count + loadingInterstitialUnits.count < 2,
+              !loadingInterstitialUnits.contains(unit),
+              !interstitials.contains(where: { $0.adUnitID == unit }) else { return }
         let started = Date()
-        loadingInterstitials += 1
+        loadingInterstitialUnits.insert(unit)
         AppAnalytics.ad(status: "requested", format: "interstitial", placement: "back_to_home", unitId: unit)
         InterstitialAd.load(with: unit, request: Request()) { [weak self] ad, error in
             Task { @MainActor in
                 guard let self else { return }
-                self.loadingInterstitials = max(0, self.loadingInterstitials - 1)
+                self.loadingInterstitialUnits.remove(unit)
                 let ms = Int(Date().timeIntervalSince(started) * 1000)
                 guard let ad else {
                     AppAnalytics.ad(status: "load_failed", format: "interstitial", placement: "back_to_home",
                                     unitId: unit, errorCode: Self.code(error), elapsedMs: ms)
-                    self.scheduleRetry("int_\(unit)") { [weak self] in self?.loadInterstitial(unit) }
+                    self.scheduleRetry("int_\(unit)") { [weak self] in self?.preload() }
                     return
                 }
                 self.clearRetry("int_\(unit)")
@@ -245,6 +251,7 @@ final class AdsManager: NSObject, ObservableObject {
     }
 
     private func loadRewarded() {
+        guard adsAllowed, rc.rewardedEnabled, rewarded == nil, !rewardedLoading else { return }
         rewardedLoading = true
         let started = Date()
         AppAnalytics.ad(status: "requested", format: "rewarded", placement: "paywall_reward_button", unitId: AdConfig.rewarded)
@@ -256,7 +263,7 @@ final class AdsManager: NSObject, ObservableObject {
                 guard let ad else {
                     AppAnalytics.ad(status: "load_failed", format: "rewarded", placement: "paywall_reward_button",
                                     unitId: AdConfig.rewarded, errorCode: Self.code(error), elapsedMs: ms)
-                    self.scheduleRetry("rewarded") { [weak self] in self?.loadRewarded() }
+                    self.scheduleRetry("rewarded") { [weak self] in self?.preload() }
                     return
                 }
                 self.clearRetry("rewarded")
@@ -273,6 +280,7 @@ final class AdsManager: NSObject, ObservableObject {
     }
 
     private func loadRewardedInterstitial() {
+        guard adsAllowed, rc.rewardedInterstitialEnabled, rewardedInterstitial == nil, !loadingRewardedInterstitial else { return }
         loadingRewardedInterstitial = true
         let started = Date()
         AppAnalytics.ad(status: "requested", format: "rewarded_interstitial", placement: "paywall_reward_button",
@@ -285,7 +293,7 @@ final class AdsManager: NSObject, ObservableObject {
                 guard let ad else {
                     AppAnalytics.ad(status: "load_failed", format: "rewarded_interstitial", placement: "paywall_reward_button",
                                     unitId: AdConfig.rewardedInterstitial, errorCode: Self.code(error), elapsedMs: ms)
-                    self.scheduleRetry("rewarded_int") { [weak self] in self?.loadRewardedInterstitial() }
+                    self.scheduleRetry("rewarded_int") { [weak self] in self?.preload() }
                     return
                 }
                 self.clearRetry("rewarded_int")
@@ -303,7 +311,7 @@ final class AdsManager: NSObject, ObservableObject {
     }
 
     private func loadAppOpen() {
-        guard !loadingAppOpen else { return }
+        guard adsAllowed, rc.appOpenEnabled, appOpen == nil, !loadingAppOpen else { return }
         loadingAppOpen = true
         let started = Date()
         AppAnalytics.ad(status: "requested", format: "app_open", placement: "app_launch", unitId: AdConfig.appOpen)
@@ -317,7 +325,7 @@ final class AdsManager: NSObject, ObservableObject {
                     self.appOpenLoadedAt = nil
                     AppAnalytics.ad(status: "load_failed", format: "app_open", placement: "app_launch",
                                     unitId: AdConfig.appOpen, errorCode: Self.code(error), elapsedMs: ms)
-                    self.scheduleRetry("app_open") { [weak self] in self?.loadAppOpen() }
+                    self.scheduleRetry("app_open") { [weak self] in self?.preload() }
                     return
                 }
                 self.clearRetry("app_open")

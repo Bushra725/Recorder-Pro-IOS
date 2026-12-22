@@ -290,7 +290,7 @@ final class Prefs: ObservableObject {
 
     /// Before each capture: push the effective (entitlement-checked) settings
     /// where the extension will read them.
-    func publishCaptureSettings(limitSeconds: Int, region: CGRect?) {
+    func publishCaptureSettings(limitSeconds: Int, region: CGRect?, screenshotOnly: Bool = false) {
         // The extension reads SharedKeys.resolution; keep it entitlement-safe.
         if !isPro && Prefs.isPremiumResolution(d.integer(forKey: SharedKeys.resolution)) {
             d.set(720, forKey: SharedKeys.resolution)
@@ -298,6 +298,7 @@ final class Prefs: ObservableObject {
         if !hasProAccess && fps > 30 { d.set(30, forKey: SharedKeys.fps) }
         d.set(limitSeconds, forKey: SharedKeys.pendingLimitSeconds)
         d.set(SharedFormat.string(from: region), forKey: SharedKeys.pendingRegion)
+        d.set(screenshotOnly, forKey: SharedKeys.pendingScreenshotOnly)
         d.set(Date().timeIntervalSince1970, forKey: SharedKeys.pendingRequestedAt)
     }
 }

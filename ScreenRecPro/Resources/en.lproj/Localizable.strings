@@ -644,3 +644,7 @@
 "ios_privacy_options_sub" = "Change your ads consent choices";
 "ios_notifications" = "Notifications";
 "ios_notifications_sub" = "Tips, new features and offers";
+
+/* Screenshot via broadcast (one-frame capture) */
+"ios_broadcast_screenshot_saved" = "Screenshot saved. Open ScreenRec Pro to view it.";
+"ios_screenshot_switch_hint" = "Switch to the screen you want to capture — the shot is taken a moment after you start.";

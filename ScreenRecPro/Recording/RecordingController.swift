@@ -26,7 +26,12 @@ final class RecordingController: ObservableObject {
         events.observe(.started) { [weak self] in self?.onStarted() }
         events.observe(.stateChanged) { [weak self] in self?.sync() }
         events.observe(.finished) { [weak self] in self?.onFinished() }
-        events.observe(.screenshotSaved) { PostProcessor.shared.collect() }
+        events.observe(.screenshotSaved) { [weak self] in
+            self?.pendingRequestID = 0
+            self?.picker?.removeFromSuperview()
+            self?.picker = nil
+            PostProcessor.shared.collect()
+        }
     }
 
     var isBusy: Bool { status != .idle }
@@ -46,13 +51,22 @@ final class RecordingController: ObservableObject {
     /// The system broadcast sheet gives no cancel callback. If no capture starts
     /// within 45 s the request is treated as cancelled (feature_complete).
     private var pendingRequestID = 0
-    private func armPickerTimeout() {
+    private var pendingIsScreenshot = false
+    /// True between tapping Record / Screenshot and the capture actually starting.
+    var captureRequestPending: Bool { pendingRequestID != 0 && status == .idle }
+    private func armPickerTimeout(screenshot: Bool = false) {
         pendingRequestID &+= 1
+        pendingIsScreenshot = screenshot
         let id = pendingRequestID
         onMain(after: 45) { [weak self] in
             guard let self, self.pendingRequestID == id, self.status == .idle, self.picker != nil else { return }
             self.pendingRequestID = 0
-            AppAnalytics.recordCancelled(reason: "broadcast_picker_dismissed")
+            if self.pendingIsScreenshot {
+                AppAnalytics.featureComplete(AppAnalytics.Feature.screenshot, status: "cancelled",
+                                             errorReason: "broadcast_picker_dismissed")
+            } else {
+                AppAnalytics.recordCancelled(reason: "broadcast_picker_dismissed")
+            }
         }
     }
 
@@ -102,6 +116,19 @@ final class RecordingController: ObservableObject {
         AppAnalytics.screenshotTaken(source: source)
         DarwinEvent.screenshot.post()
         SoundFx.shutter()
+    }
+
+    /// Screenshot while nothing is recording: same capture permission as a
+    /// recording (iOS broadcast sheet), then the extension grabs one frame and stops.
+    func screenshotCapture(source: String = "home") {
+        guard !isBusy else { screenshot(source: source); return }
+        AppAnalytics.screenshotTaken(source: source)
+        AppAnalytics.featureStep(AppAnalytics.Feature.screenshot, step: 2, name: "broadcast_picker_shown")
+        Prefs.shared.publishCaptureSettings(limitSeconds: 0, region: nil, screenshotOnly: true)
+        AdsManager.shared.suppressAppOpenBriefly(60)
+        notice = L("ios_screenshot_switch_hint")
+        presentBroadcastPicker()
+        armPickerTimeout(screenshot: true)
     }
 
     // MARK: - State
@@ -172,7 +199,11 @@ final class RecordingController: ObservableObject {
             case "extension_memory_warning":
                 AppAnalytics.extensionMemoryWarning(elapsedMs: elapsed)
             case "extension_terminated":
-                AppAnalytics.extensionTerminated(reason: (params["reason"] as? String) ?? "unknown", elapsedMs: elapsed)
+                // Normal endings (Stop button, timer, one-frame screenshot) are not errors.
+                let reason = (params["reason"] as? String) ?? "unknown"
+                if !["user_stop", "timer", "screenshot_only"].contains(reason) {
+                    AppAnalytics.extensionTerminated(reason: reason, elapsedMs: elapsed)
+                }
             case "record_failed":
                 AppAnalytics.recordFailed(reason: (params["reason"] as? String) ?? "unknown",
                                           errorCode: (params["error_code"] as? String) ?? "")

@@ -640,3 +640,6 @@
 "ios_privacy_options_sub" = "تغيير خيارات الموافقة على الإعلانات";
 "ios_notifications" = "الإشعارات";
 "ios_notifications_sub" = "نصائح وميزات جديدة وعروض";
+
+"ios_broadcast_screenshot_saved" = "تم حفظ لقطة الشاشة. افتح ScreenRec Pro لعرضها.";
+"ios_screenshot_switch_hint" = "انتقل إلى الشاشة التي تريد التقاطها — تُلتقط الصورة بعد لحظة من البدء.";

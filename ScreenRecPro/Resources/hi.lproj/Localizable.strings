@@ -640,3 +640,6 @@
 "ios_privacy_options_sub" = "विज्ञापन सहमति विकल्प बदलें";
 "ios_notifications" = "सूचनाएँ";
 "ios_notifications_sub" = "सुझाव, नई सुविधाएँ और ऑफ़र";
+
+"ios_broadcast_screenshot_saved" = "स्क्रीनशॉट सहेजा गया। देखने के लिए ScreenRec Pro खोलें।";
+"ios_screenshot_switch_hint" = "जिस स्क्रीन को कैप्चर करना है उस पर जाएँ — शुरू करने के कुछ ही पल बाद शॉट लिया जाएगा।";

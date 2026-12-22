@@ -170,9 +170,34 @@ struct AudioChoiceSheet: View {
         }
     }
 
+    private enum MicState { case granted, denied, undetermined }
+
+    private static func micState() -> MicState {
+        if #available(iOS 17.0, *) {
+            switch AVAudioApplication.shared.recordPermission {
+            case .granted: return .granted
+            case .denied: return .denied
+            default: return .undetermined
+            }
+        }
+        switch AVAudioSession.sharedInstance().recordPermission {
+        case .granted: return .granted
+        case .denied: return .denied
+        default: return .undetermined
+        }
+    }
+
+    private static func requestMic(_ done: @escaping (Bool) -> Void) {
+        if #available(iOS 17.0, *) {
+            AVAudioApplication.requestRecordPermission { done($0) }
+        } else {
+            AVAudioSession.sharedInstance().requestRecordPermission { done($0) }
+        }
+    }
+
     private func confirm() {
         guard needsMic else { onConfirmed(); return }
-        switch AVAudioSession.sharedInstance().recordPermission {
+        switch Self.micState() {
         case .granted:
             onConfirmed()
         case .denied:
@@ -180,14 +205,31 @@ struct AudioChoiceSheet: View {
                                     feature: AppAnalytics.Feature.recording, trigger: "feature_click",
                                     popup: "custom_rationale")
             micDenied = true
-        default:
+        case .undetermined:
             AppAnalytics.permission(type: "microphone", status: "prompt_shown",
                                     feature: AppAnalytics.Feature.recording, trigger: "feature_click")
-            AVAudioSession.sharedInstance().requestRecordPermission { granted in
-                DispatchQueue.main.async {
-                    AppAnalytics.permissionResult(permission: "microphone", granted: granted)
-                    if granted { onConfirmed() } else { micDenied = true }
+            requestMicWithRetry(attempt: 1)
+        }
+    }
+
+    /// iOS answers `false` immediately — without showing the dialog — when
+    /// another system prompt is on screen or the app is not active. In that
+    /// case the state is still "undetermined": ask again once instead of
+    /// telling the user the microphone is blocked.
+    private func requestMicWithRetry(attempt: Int) {
+        Self.requestMic { granted in
+            DispatchQueue.main.async {
+                if granted {
+                    AppAnalytics.permissionResult(permission: "microphone", granted: true)
+                    onConfirmed()
+                    return
                 }
+                if Self.micState() == .undetermined, attempt < 3 {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { requestMicWithRetry(attempt: attempt + 1) }
+                    return
+                }
+                AppAnalytics.permissionResult(permission: "microphone", granted: false)
+                micDenied = true
             }
         }
     }

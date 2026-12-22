@@ -171,9 +171,21 @@ struct NativeAdCard: View {
         .onChange(of: rc.revision) { _ in if active { load() } }
     }
 
+    /// AdMob native ads stay valid for 1 h; keep the last one so flipping to
+    /// Settings and back does not issue a new request every time.
+    private static var cache: (ad: NativeAd, loadedAt: Date)?
+    private static let cacheTTL: TimeInterval = 50 * 60
+
     private func load() {
         guard active, ads.sdkReady, !store.hasPro, rc.nativeEnabled, ad == nil, loader == nil else { return }
-        let l = NativeLoader { self.ad = $0 }
+        if let c = Self.cache, Date().timeIntervalSince(c.loadedAt) < Self.cacheTTL {
+            ad = c.ad
+            return
+        }
+        let l = NativeLoader { fresh in
+            Self.cache = (fresh, Date())
+            self.ad = fresh
+        }
         loader = l
         l.load()
     }

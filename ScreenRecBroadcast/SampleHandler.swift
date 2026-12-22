@@ -46,6 +46,9 @@ final class SampleHandler: RPBroadcastSampleHandler {
     private var resumePending = false
     private var finalized = false
     private var screenshotRequested = false
+    /// Started from the app's Screenshot button: grab one frame, save it, exit.
+    private var screenshotOnly = false
+    private var screenshotDone = false      // writer queue only
     private var orientationVotes: [Int: Int] = [:]
 
     // MARK: misc
@@ -87,15 +90,27 @@ final class SampleHandler: RPBroadcastSampleHandler {
         if requestedAt > 0, Date().timeIntervalSince1970 - requestedAt < 180 {
             limitSeconds = d.integer(forKey: SharedKeys.pendingLimitSeconds)
             region = d.string(forKey: SharedKeys.pendingRegion) ?? ""
+            screenshotOnly = d.bool(forKey: SharedKeys.pendingScreenshotOnly)
         }
         d.removeObject(forKey: SharedKeys.pendingRequestedAt)
         d.removeObject(forKey: SharedKeys.pendingLimitSeconds)
         d.removeObject(forKey: SharedKeys.pendingRegion)
+        d.removeObject(forKey: SharedKeys.pendingScreenshotOnly)
 
         // The system sheet already counts down 3 s. A longer countdown setting
         // (5 s, 10 s) drops the extra seconds here.
         let countdown = d.object(forKey: SharedKeys.countdown) as? Int ?? 3
         skipUntil = Date().addingTimeInterval(TimeInterval(max(0, countdown - 3)))
+
+        if screenshotOnly {
+            // One frame, then exit. Give the system sheet time to disappear and the
+            // user a moment to switch to the screen they want (countdown setting).
+            skipUntil = Date().addingTimeInterval(TimeInterval(max(2, countdown - 1)))
+            events.observe(.stop) { [weak self] in
+                self?.finishAndExit(message: NSLocalizedString("ios_broadcast_screenshot_saved", comment: ""))
+            }
+            return
+        }
 
         let now = Date().timeIntervalSince1970
         d.set(LiveStatus.recording.rawValue, forKey: SharedKeys.liveStatus)
@@ -187,6 +202,17 @@ final class SampleHandler: RPBroadcastSampleHandler {
         guard let pixelBuffer = CMSampleBufferGetImageBuffer(sample) else { return }
         let pts = CMSampleBufferGetPresentationTimeStamp(sample)
         let orientation = Self.orientation(of: sample)
+
+        if screenshotOnly {
+            // No writer at all: save this frame and end the broadcast.
+            guard !screenshotDone else { return }
+            screenshotDone = true
+            saveScreenshot(pixelBuffer, orientation: orientation)
+            DispatchQueue.main.async {
+                self.finishAndExit(message: NSLocalizedString("ios_broadcast_screenshot_saved", comment: ""))
+            }
+            return
+        }
 
         if writer == nil { setUpWriter(width: CVPixelBufferGetWidth(pixelBuffer),
                                        height: CVPixelBufferGetHeight(pixelBuffer),
@@ -355,7 +381,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
         queueExtensionAnalytics(
             name: "extension_terminated",
             [
-                "reason": limitHit ? "timer" : "user_stop",
+                "reason": screenshotOnly ? "screenshot_only" : limitHit ? "timer" : "user_stop",
                 "elapsed_ms": elapsedMs()
             ]
         )

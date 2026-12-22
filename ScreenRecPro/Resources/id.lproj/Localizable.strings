@@ -640,3 +640,6 @@
 "ios_privacy_options_sub" = "Ubah pilihan persetujuan iklan Anda";
 "ios_notifications" = "Notifikasi";
 "ios_notifications_sub" = "Tips, fitur baru, dan penawaran";
+
+"ios_broadcast_screenshot_saved" = "Tangkapan layar disimpan. Buka ScreenRec Pro untuk melihatnya.";
+"ios_screenshot_switch_hint" = "Pindah ke layar yang ingin diambil — tangkapan dibuat sesaat setelah dimulai.";
