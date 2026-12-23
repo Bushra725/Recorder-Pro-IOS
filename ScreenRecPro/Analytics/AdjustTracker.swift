@@ -55,10 +55,10 @@ enum AdjustTracker {
 
         if let revenue = ADJAdRevenue(source: sourceAdMob) {
             revenue.setRevenue(amount, currency: currency)
-            revenue.adRevenueUnit = unitId
-            revenue.adRevenuePlacement = format
+            revenue.setAdRevenueUnit(unitId)
+            revenue.setAdRevenuePlacement(format)
             if let network, !network.isEmpty {
-                revenue.adRevenueNetwork = network
+                revenue.setAdRevenueNetwork(network)
             }
             Adjust.trackAdRevenue(revenue)
         }
