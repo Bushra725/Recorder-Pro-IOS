@@ -659,3 +659,4 @@
 "ios_rate_thanks" = "Obrigado! Se o pedido de avaliação não apareceu, o iOS o está limitando — você pode nos avaliar na App Store a qualquer momento.";
 "ios_broadcast_writer_failed" = "Não foi possível iniciar a gravação: o codificador de vídeo falhou ao iniciar. Tente o modo Normal ou uma resolução menor em Ajustes.";
 "ios_notifications_on" = "As notificações estão ativadas";
+"ios_screenshot_captured_toast" = "📸 Captura feita — salva na aba Fotos";

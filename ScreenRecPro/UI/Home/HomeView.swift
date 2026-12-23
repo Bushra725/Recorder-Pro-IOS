@@ -13,8 +13,6 @@ struct HomeView: View {
     @ObservedObject private var store = Store.shared
     @ObservedObject private var prefs = Prefs.shared
     @ObservedObject private var library = MediaLibrary.shared
-    @ObservedObject private var ads = AdsManager.shared
-    @ObservedObject private var rc = RemoteConfigManager.shared
 
     @State private var tab: Tab = .video
     @State private var showRecordSheet = false
@@ -106,10 +104,6 @@ struct HomeView: View {
         .onAppear {
             library.reload()
             if !prefs.firstRecordPromptShown && prefs.totalRecordings == 0 { showFirstPrompt = true }
-            _ = ads.debugInterstitialCooldownRemaining
-        }
-        .onChange(of: rc.revision) { _ in
-            _ = ads.debugInterstitialCooldownRemaining
         }
         .onChange(of: post.lastVideo == nil) { dismissed in
             // First recording saved and its result dialog closed → review panel.
@@ -144,6 +138,10 @@ struct HomeView: View {
 
     /// `screen_view.entry_method` for the next tab change.
     @State private var tabEntry = "cold_launch"
+    #if DEBUG
+    @State private var debugFID: String?
+    @State private var extDebugMode = AppGroup.defaults.integer(forKey: SharedKeys.extensionDebugMode)
+    #endif
 
     private func withSheets<V: View>(_ content: V) -> some View {
         content
@@ -224,6 +222,17 @@ struct HomeView: View {
 
     private func withAlerts<V: View>(_ content: V) -> some View {
         content
+        .alert("Broadcast extension diagnostics", isPresented: Binding(
+            get: { rec.lastExtensionDeathStage != nil }, set: { if !$0 { rec.lastExtensionDeathStage = nil } })) {
+            Button("Copy") { UIPasteboard.general.string = rec.lastExtensionDeathStage ?? ""; rec.lastExtensionDeathStage = nil }
+            Button("OK", role: .cancel) { rec.lastExtensionDeathStage = nil }
+        } message: {
+            Text("The previous capture ended without finishing. Last stage reached: \(rec.lastExtensionDeathStage ?? "?"). Please send this stage name.")
+        }
+        .alert("Firebase Installation ID", isPresented: Binding(get: { debugFIDShown }, set: { if !$0 { debugFIDClear() } })) {
+            Button("Copy") { if let id = debugFIDValue { UIPasteboard.general.string = id; rec.notice = "FID copied" } }
+            Button("OK", role: .cancel) {}
+        } message: { Text(debugFIDValue ?? "") }
         .alert(L("how_to_record"), isPresented: $showTutorial) {
             Button(L("got_it"), role: .cancel) {}
         } message: {
@@ -283,25 +292,32 @@ struct HomeView: View {
             Text(L("app_name"))
                 .font(.system(size: 26, weight: .bold, design: .rounded))
                 .foregroundStyle(Brand.primary)
-            // Temporary tiny chips — cool-down timer, FID, FCM (debug builds only).
+            // Temporary tiny chips — cool-down timer, FCM token, FID (debug builds only).
             #if DEBUG
-            debugChip(
-                title: ads.interstitialCooldownRemaining > 0
-                    ? "CD \(ads.interstitialCooldownRemaining)s"
-                    : "CD✓"
-            ) {
-                let left = ads.debugInterstitialCooldownRemaining
-                if left > 0 {
-                    rec.notice = "Interstitial cool-down \(left)s (RC: \(Int(rc.interstitialCooldownSeconds))s)"
-                } else {
-                    ads.debugShowInterstitial()
+            TimelineView(.periodic(from: .now, by: 1)) { _ in
+                // Live countdown of the Remote-Config interstitial cool-down; tap = reset.
+                debugChip(
+                    title: AdsManager.shared.debugInterstitialCooldownRemaining > 0
+                        ? "CD \(AdsManager.shared.debugInterstitialCooldownRemaining)s"
+                        : "CD✓"
+                ) {
+                    AdsManager.shared.debugResetInterstitialCooldown()
+                    rec.notice = "Interstitial cool-down reset (RC: \(Int(RemoteConfigManager.shared.interstitialCooldownSeconds))s)"
                 }
             }
+            debugChip(title: "EXT\(extDebugMode)") {
+                // Bisect the broadcast failure: 0 full · 1 writer only · 2 no writer.
+                extDebugMode = (extDebugMode + 1) % 3
+                AppGroup.defaults.set(extDebugMode, forKey: SharedKeys.extensionDebugMode)
+                rec.notice = ["EXT 0: full extension", "EXT 1: writer only (no observers/heartbeat/extras) — stop from the red status bar",
+                              "EXT 2: everything except the video writer"][extDebugMode]
+            }
             debugChip(title: "FID") {
+                // Firebase Installation ID: copied to the clipboard and shown in full.
                 PushManager.shared.fetchInstallationID { id in
-                    guard let id, !id.isEmpty else { rec.notice = "FID not ready"; return }
+                    guard let id, !id.isEmpty else { rec.notice = "FID not ready yet — try again in a moment"; return }
                     UIPasteboard.general.string = id
-                    rec.notice = "FID copied: \(id)"
+                    debugFID = id
                 }
             }
             debugChip(title: "FCM") {
@@ -312,7 +328,8 @@ struct HomeView: View {
                     rec.notice = "FCM token not ready"
                 } else {
                     UIPasteboard.general.string = token
-                    rec.notice = "FCM copied"
+                    let short = token.count > 12 ? String(token.prefix(8)) + "…" : token
+                    rec.notice = "FCM copied: \(short)"
                 }
             }
             #endif
@@ -342,6 +359,16 @@ struct HomeView: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
     }
+
+    #if DEBUG
+    private var debugFIDShown: Bool { debugFID != nil }
+    private var debugFIDValue: String? { debugFID }
+    private func debugFIDClear() { debugFID = nil }
+    #else
+    private var debugFIDShown: Bool { false }
+    private var debugFIDValue: String? { nil }
+    private func debugFIDClear() {}
+    #endif
 
     #if DEBUG
     /// Compact chip next to the title — temporary QA only.

@@ -19,6 +19,8 @@ final class RecordingController: ObservableObject {
     @Published var notice: String?
     /// True for one frame while the in-app screenshot is taken (overlays hide themselves).
     @Published private(set) var capturingScreen = false
+    /// Debug: stage marker of a previous capture that never finished (alert on Home).
+    @Published var lastExtensionDeathStage: String?
 
     private let events = DarwinObserver()
     private var ticker: Timer?
@@ -45,12 +47,9 @@ final class RecordingController: ObservableObject {
         AppAnalytics.recordRequested(source: source, captureMode: "broadcast")
         Prefs.shared.publishCaptureSettings(limitSeconds: limitSeconds, region: region)
         AdsManager.shared.suppressAppOpenBriefly(60)
-        if RPScreenRecorder.shared().isRecording {
-            sync()
-            return
-        }
         releaseHostAudio()
-        reportPreviousExtensionDeath()
+        AppGroup.defaults.set("requested", forKey: SharedKeys.extensionStage)
+        deathChecked = false
         presentBroadcastPicker()
         armPickerTimeout()
     }
@@ -64,30 +63,29 @@ final class RecordingController: ObservableObject {
     private func releaseHostAudio() {
         SoundFx.suspendAudio()
         let session = AVAudioSession.sharedInstance()
-        // Leave a playAndRecord / record session behind and ReplayKit rejects
-        // the next broadcast. Park to ambient; only deactivate if the host
-        // currently owns a capture-capable session.
-        let capturing = session.category == .playAndRecord || session.category == .record
         try? session.setCategory(.ambient, mode: .default, options: [.mixWithOthers])
-        if capturing {
-            try? session.setActive(false, options: [.notifyOthersOnDeactivation])
-        }
+        try? session.setActive(false, options: [.notifyOthersOnDeactivation])
     }
 
     /// The extension leaves a stage marker in the App Group while it runs; if a
     /// previous run never reached `finished`, say where it died (GA4 app_error,
     /// toast in Debug builds) — the only way to see an extension crash in the field.
+    private var deathChecked = false
     private func reportPreviousExtensionDeath() {
+        guard !deathChecked, status == .idle else { return }
+        deathChecked = true
         let d = AppGroup.defaults
-        if let stage = d.string(forKey: SharedKeys.extensionStage), stage != "finished", !stage.isEmpty {
+        // "requested" = picker opened but never started (cancelled) — not a death.
+        if let stage = d.string(forKey: SharedKeys.extensionStage),
+           !stage.isEmpty, stage != "finished", stage != "requested" {
             AppAnalytics.appError(category: "recording_error", code: "EXT_DIED_AT_\(stage.uppercased())",
                                   message: "broadcast extension ended at stage \(stage)",
-                                  feature: AppAnalytics.Feature.recording, trigger: "btn_record", isFatal: true)
+                                  feature: AppAnalytics.Feature.recording, trigger: "auto_on_launch", isFatal: true)
             #if DEBUG
-            notice = "Last capture died at: \(stage)"
+            lastExtensionDeathStage = stage
             #endif
+            d.set("finished", forKey: SharedKeys.extensionStage)
         }
-        d.set("requested", forKey: SharedKeys.extensionStage)
     }
 
     /// The system broadcast sheet gives no cancel callback. If no capture starts
@@ -123,12 +121,12 @@ final class RecordingController: ObservableObject {
         // triggering its button twice, makes ReplayKit fail the next session
         // with "Attempted to start an invalid broadcast session".
         discardPicker()
-        let p = RPSystemBroadcastPickerView(frame: CGRect(x: 0, y: 0, width: 44, height: 44))
+        let p = RPSystemBroadcastPickerView(frame: CGRect(x: -100, y: -100, width: 44, height: 44))
         p.preferredExtension = AppConfig.broadcastExtensionID
         // The mic switch lives on the system sheet; the user's audio choice decides
         // whether the extension keeps those samples.
         p.showsMicrophoneButton = true
-        p.alpha = 0.02
+        p.alpha = 0.011
         window.addSubview(p)
         picker = p
         p.layoutIfNeeded()
@@ -210,8 +208,10 @@ final class RecordingController: ObservableObject {
             Task {
                 if let saved = await MediaLibrary.shared.addImage(image, prefix: "Screenshot") {
                     AppAnalytics.screenshotSaved(sizeKb: AppAnalytics.fileSizeKb(saved))
-                    if !Prefs.shared.hideToasts { self.notice = L("toast_screenshot_saved") }
-                    PostProcessor.shared.lastScreenshot = saved
+                    // Always a visible confirmation: toast right away, then the
+                    // "Screenshot saved — Edit / Not now" dialog.
+                    self.notice = L("ios_screenshot_captured_toast")
+                    onMain(after: 0.4) { PostProcessor.shared.lastScreenshot = saved }
                 } else {
                     self.notice = L("export_failed")
                     AppAnalytics.featureComplete(AppAnalytics.Feature.screenshot, status: "failed", errorReason: "library_add_failed")
@@ -224,6 +224,7 @@ final class RecordingController: ObservableObject {
 
     /// Reconcile with the extension. Called on launch, on foreground and on pings.
     func sync() {
+        defer { reportPreviousExtensionDeath() }
         var s = LiveClock.status
         if s != .idle && !LiveClock.isExtensionAlive {
             // Heartbeat stopped: the extension was killed. Whatever it wrote

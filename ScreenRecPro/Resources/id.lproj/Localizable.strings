@@ -659,3 +659,4 @@
 "ios_rate_thanks" = "Terima kasih! Jika jendela penilaian tidak muncul, iOS membatasinya — Anda dapat menilai kami di App Store kapan saja.";
 "ios_broadcast_writer_failed" = "Perekaman tidak dapat dimulai: encoder video gagal diinisialisasi. Coba mode Normal atau resolusi lebih rendah di Pengaturan.";
 "ios_notifications_on" = "Notifikasi aktif";
+"ios_screenshot_captured_toast" = "📸 Tangkapan layar diambil — disimpan di tab Foto";

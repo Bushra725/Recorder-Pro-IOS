@@ -664,3 +664,4 @@
 "ios_rate_thanks" = "Thanks! If the rating prompt did not appear, iOS is limiting it — you can rate us on the App Store anytime.";
 "ios_broadcast_writer_failed" = "Recording could not start: the video encoder failed to initialise. Try Normal mode or a lower resolution in Settings.";
 "ios_notifications_on" = "Notifications are on";
+"ios_screenshot_captured_toast" = "📸 Screenshot captured — saved to Photos tab";

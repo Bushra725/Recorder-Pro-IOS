@@ -37,6 +37,7 @@ final class RemoteConfigManager: ObservableObject {
         static let appOpenCooldownSeconds = "app_open_cooldown_seconds"
         static let appOpenMaxAgeHours = "app_open_max_age_hours"
         static let appOpenShowOnLaunch = "app_open_show_on_launch"
+        static let appOpenLaunchWindowSeconds = "app_open_launch_window_seconds"
         // Loading
         static let adRetryBaseSeconds = "ad_retry_base_seconds"
         static let adRetryMaxSeconds = "ad_retry_max_seconds"
@@ -58,13 +59,14 @@ final class RemoteConfigManager: ObservableObject {
         Key.interstitialEnabled: true as NSObject,
         Key.rewardedEnabled: true as NSObject,
         Key.rewardedInterstitialEnabled: true as NSObject,
-        Key.interstitialExitInterval: 2 as NSObject,
+        Key.interstitialExitInterval: 1 as NSObject,                // cadence is the cool-down timer
         Key.interstitialCooldownSeconds: 30 as NSObject,
         Key.interstitialMaxPerSession: 0 as NSObject,          // 0 = unlimited
         Key.interstitialFirstShowDelaySeconds: 0 as NSObject,  // seconds after launch before 1st interstitial
         Key.appOpenCooldownSeconds: 8 as NSObject,
         Key.appOpenMaxAgeHours: 4 as NSObject,
         Key.appOpenShowOnLaunch: true as NSObject,
+        Key.appOpenLaunchWindowSeconds: 25 as NSObject,
         Key.adRetryBaseSeconds: 5 as NSObject,
         Key.adRetryMaxSeconds: 300 as NSObject,
         Key.bannerRefreshSeconds: 0 as NSObject,               // 0 = AdMob console setting
@@ -96,6 +98,7 @@ final class RemoteConfigManager: ObservableObject {
     var appOpenCooldownSeconds: TimeInterval { TimeInterval(max(0, int(Key.appOpenCooldownSeconds))) }
     var appOpenMaxAge: TimeInterval { TimeInterval(max(1, int(Key.appOpenMaxAgeHours))) * 3600 }
     var appOpenShowOnLaunch: Bool { rc[Key.appOpenShowOnLaunch].boolValue }
+    var appOpenLaunchWindowSeconds: TimeInterval { TimeInterval(max(0, int(Key.appOpenLaunchWindowSeconds))) }
 
     var adRetryBaseSeconds: TimeInterval { TimeInterval(max(1, int(Key.adRetryBaseSeconds))) }
     var adRetryMaxSeconds: TimeInterval { TimeInterval(max(5, int(Key.adRetryMaxSeconds))) }

@@ -50,7 +50,7 @@ final class PostProcessor: ObservableObject {
             try? FileManager.default.removeItem(at: file)
         }
         if let newest {
-            if !Prefs.shared.hideToasts { RecordingController.shared.notice = L("toast_screenshot_saved") }
+            if !Prefs.shared.hideToasts { RecordingController.shared.notice = L("ios_screenshot_captured_toast") }
             lastScreenshot = newest
         }
     }

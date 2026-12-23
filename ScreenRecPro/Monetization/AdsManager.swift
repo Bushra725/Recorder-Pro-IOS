@@ -28,8 +28,6 @@ final class AdsManager: NSObject, ObservableObject {
     @Published private(set) var rewardedLoading = false
     /// UMP says a "Privacy options" entry point must be offered (GDPR regions).
     @Published private(set) var privacyOptionsRequired = false
-    /// Seconds left on the Remote Config interstitial cool-down (0 = ready).
-    @Published private(set) var interstitialCooldownRemaining = 0
 
     private var interstitials: [InterstitialAd] = []
     private var rewarded: RewardedAd?
@@ -45,7 +43,6 @@ final class AdsManager: NSObject, ObservableObject {
     private var fullscreenShowing = false
     private var lastFullscreenAt = Date.distantPast
     private var lastInterstitialAt = Date.distantPast
-    private var interstitialCooldownTask: Task<Void, Never>?
     private var interstitialsThisSession = 0
     private let sessionStartedAt = Date()
     private var suppressUntil = Date.distantPast
@@ -439,82 +436,44 @@ final class AdsManager: NSObject, ObservableObject {
         return false
     }
 
-    /// Any full-screen ad: not while one is showing, not while recording,
-    /// and at least `app_open_cooldown_seconds` after the previous one.
+    /// Any full-screen ad: not while one is showing and not while recording.
     private func canShowFullscreen() -> Bool {
         guard adsAllowed, !fullscreenShowing else { return false }
-        guard Date().timeIntervalSince(lastFullscreenAt) > rc.appOpenCooldownSeconds else { return false }
         guard LiveClock.status == .idle || !LiveClock.isExtensionAlive else { return false }
         return UIApplication.topViewController() != nil
     }
 
-    /// Interstitial-specific gates from Remote Config: kill switch, cool-down
-    /// timer, first-show delay after launch, per-session cap.
+    /// Seconds left on the interstitial cool-down (Remote Config
+    /// `interstitial_cooldown_seconds`), counted from the moment the previous
+    /// interstitial was **dismissed**. 0 = an interstitial may show now.
+    var interstitialCooldownRemaining: TimeInterval {
+        guard lastInterstitialAt != Date.distantPast else { return 0 }
+        return max(0, rc.interstitialCooldownSeconds - Date().timeIntervalSince(lastInterstitialAt))
+    }
+
+    /// Interstitial gates, all from Remote Config: kill switch, cool-down timer,
+    /// first-show delay after launch, per-session cap. Nothing hard-coded.
     private func interstitialGate() -> String? {
         guard rc.interstitialEnabled else { return "skipped_disabled" }
-        refreshInterstitialCooldownRemaining()
         if interstitialCooldownRemaining > 0 { return "skipped_cooldown" }
-        if Date().timeIntervalSince(sessionStartedAt) < rc.interstitialFirstShowDelaySeconds { return "skipped_cooldown" }
+        if Date().timeIntervalSince(sessionStartedAt) < rc.interstitialFirstShowDelaySeconds { return "skipped_first_delay" }
         let cap = rc.interstitialMaxPerSession
         if cap > 0, interstitialsThisSession >= cap { return "skipped_session_cap" }
         return nil
     }
 
-    /// Interstitials ignore the app-open cool-down; their own Remote Config
-    /// timer is the only cadence gate after an ad finishes.
-    private func canShowInterstitial() -> Bool {
-        guard adsAllowed, !fullscreenShowing else { return false }
-        guard LiveClock.status == .idle || !LiveClock.isExtensionAlive else { return false }
-        return UIApplication.topViewController() != nil
-    }
-
-    private func refreshInterstitialCooldownRemaining() {
-        guard lastInterstitialAt != .distantPast else {
-            interstitialCooldownRemaining = 0
-            return
-        }
-        let left = rc.interstitialCooldownSeconds - Date().timeIntervalSince(lastInterstitialAt)
-        interstitialCooldownRemaining = max(0, Int(ceil(left)))
-    }
-
-    /// Cool-down starts when the interstitial actually finishes, using the
-    /// live `interstitial_cooldown_seconds` value from Remote Config.
-    private func beginInterstitialCooldown() {
-        lastInterstitialAt = Date()
-        refreshInterstitialCooldownRemaining()
-        interstitialCooldownTask?.cancel()
-        interstitialCooldownTask = Task { @MainActor [weak self] in
-            while let self, !Task.isCancelled {
-                self.refreshInterstitialCooldownRemaining()
-                if self.interstitialCooldownRemaining <= 0 {
-                    self.maybeShowOwedInterstitial()
-                    return
-                }
-                try? await Task.sleep(nanoseconds: 250_000_000)
-            }
-        }
-    }
-
     // MARK: - Temporary debug helpers (home top-bar chips)
 
     /// Seconds left on the interstitial cool-down (0 = ready).
-    var debugInterstitialCooldownRemaining: Int {
-        refreshInterstitialCooldownRemaining()
-        return interstitialCooldownRemaining
-    }
+    var debugInterstitialCooldownRemaining: Int { Int(interstitialCooldownRemaining.rounded(.up)) }
 
-    /// Shows an interstitial now when the Remote Config cool-down has finished.
-    func debugShowInterstitial() {
-        refreshInterstitialCooldownRemaining()
-        guard interstitialCooldownRemaining == 0 else { return }
-        guard adsAllowed, rc.interstitialEnabled, canShowInterstitial(),
-              let ad = interstitials.first,
-              let vc = UIApplication.topViewController() else {
-            preload()
-            return
-        }
-        interstitials.removeFirst()
-        present(ad, format: "interstitial", placement: "debug_cooldown_chip", unit: ad.adUnitID, from: vc)
+    /// Clears interstitial cool-down / session counters so the next leave can show an ad.
+    func debugResetInterstitialCooldown() {
+        lastInterstitialAt = Date.distantPast
+        lastFullscreenAt = Date.distantPast
+        interstitialsThisSession = 0
+        adOwed = true
+        preload()
     }
 
     // MARK: - App open
@@ -526,6 +485,10 @@ final class AdsManager: NSObject, ObservableObject {
             onDone(); return
         }
         if placement.hasPrefix("app_launch"), !rc.appOpenShowOnLaunch { onDone(); return }
+        if Date().timeIntervalSince(lastFullscreenAt) < rc.appOpenCooldownSeconds {
+            AppAnalytics.ad(status: "skipped_cooldown", format: "app_open", placement: placement, unitId: AdConfig.appOpen)
+            onDone(); return
+        }
         // Never right after a recording: the user came back to see their video.
         guard canShowFullscreen(), Date() > suppressUntil,
               !PostProcessor.hasPendingCaptures, !PostProcessor.shared.working,
@@ -541,7 +504,7 @@ final class AdsManager: NSObject, ObservableObject {
             if placement == "app_launch" {
                 // Consent/ATT usually finish after the splash: show the launch ad as
                 // soon as it loads, while the user is still on a fresh home screen.
-                launchAppOpenDeadline = Date().addingTimeInterval(25)
+                launchAppOpenDeadline = Date().addingTimeInterval(rc.appOpenLaunchWindowSeconds)
             }
             onDone()
             return
@@ -573,14 +536,17 @@ final class AdsManager: NSObject, ObservableObject {
         featureExits += 1
         let due = adOwed || featureExits % exitsPerInterstitial == 0
         guard due else { onDone(); return }
-        if let skipped = interstitialGate(), skipped != "skipped_cooldown" {
-            AppAnalytics.ad(status: skipped, format: "interstitial", placement: "back_to_home")
+        if let skipped = interstitialGate() {
+            // Cool-down (or cap / first delay) still running: this leave is free.
+            // Nothing is "owed" — the next leave after the timer ends shows the ad.
+            AppAnalytics.ad(status: skipped, format: "interstitial", placement: "back_to_home",
+                            errorCode: skipped == "skipped_cooldown" ? "cooldown_\(Int(interstitialCooldownRemaining.rounded(.up)))s" : "none")
             onDone(); return
         }
-        guard canShowInterstitial(), interstitialGate() == nil, !interstitials.isEmpty,
+        guard canShowFullscreen(), !interstitials.isEmpty,
               let vc = UIApplication.topViewController() else {
             AppAnalytics.ad(status: "not_ready", format: "interstitial", placement: "back_to_home",
-                            errorCode: interstitials.isEmpty ? "not_loaded" : "cooldown")
+                            errorCode: interstitials.isEmpty ? "not_loaded" : "busy")
             adOwed = true
             preload()
             onDone()
@@ -594,7 +560,7 @@ final class AdsManager: NSObject, ObservableObject {
 
     /// Shows an owed interstitial when the home screen reappears.
     func maybeShowOwedInterstitial() {
-        guard adOwed, adsAllowed, canShowInterstitial(), interstitialGate() == nil, !interstitials.isEmpty,
+        guard adOwed, adsAllowed, canShowFullscreen(), interstitialGate() == nil, !interstitials.isEmpty,
               let vc = UIApplication.topViewController() else { return }
         adOwed = false
         let ad = interstitials.removeFirst()
@@ -609,6 +575,7 @@ final class AdsManager: NSObject, ObservableObject {
         activeAdNetwork = Self.network(ad)
         if format == "interstitial" {
             interstitialsThisSession += 1
+            // Cool-down starts when the ad is dismissed (see fullscreenEnded).
         }
         AdjustTracker.impression(format: format, unitId: unit)
         AppAnalytics.ad(status: "shown", format: format, placement: placement, unitId: unit, network: activeAdNetwork)
@@ -722,7 +689,8 @@ final class AdsManager: NSObject, ObservableObject {
         } else if !activeAdFormat.isEmpty {
             AppAnalytics.ad(status: "dismissed", format: format, placement: activeAdPlacement,
                             unitId: activeAdUnit, network: activeAdNetwork, elapsedMs: elapsed)
-            if format == "interstitial" { beginInterstitialCooldown() }
+            // The RC cool-down timer runs from the end of the ad, not its start.
+            if format == "interstitial" { lastInterstitialAt = Date() }
         }
         activeAdFormat = ""
         activeAdPlacement = ""

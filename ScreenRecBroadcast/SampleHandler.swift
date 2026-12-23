@@ -49,6 +49,8 @@ final class SampleHandler: RPBroadcastSampleHandler {
     /// Started from the app's Screenshot button: grab one frame, save it, exit.
     private var screenshotOnly = false
     private var screenshotDone = false      // writer queue only
+    /// See SharedKeys.extensionDebugMode (0 full · 1 writer only · 2 no writer).
+    private var debugMode = 0
     private var orientationVotes: [Int: Int] = [:]
 
     // MARK: misc
@@ -81,9 +83,8 @@ final class SampleHandler: RPBroadcastSampleHandler {
     }
 
     override func broadcastStarted(withSetupInfo setupInfo: [String: NSObject]?) {
-        // Mark progress before any other work so a crash here is visible to the app.
-        stage("started")
         let d = AppGroup.defaults
+        stage("started")
         targetShortEdge = d.object(forKey: SharedKeys.resolution) as? Int ?? 720
         fps = max(15, d.object(forKey: SharedKeys.fps) as? Int ?? 30)
         bitrate = max(1_000_000, d.object(forKey: SharedKeys.bitrate) as? Int ?? 8_000_000)
@@ -91,6 +92,9 @@ final class SampleHandler: RPBroadcastSampleHandler {
         lockPortrait = d.string(forKey: SharedKeys.orientation) == "PORTRAIT"
         advancedEncoder = d.string(forKey: SharedKeys.recordingMode) == "ADVANCED"
         autoRepair = d.object(forKey: SharedKeys.autoRepair) as? Bool ?? true
+        #if DEBUG
+        debugMode = d.integer(forKey: SharedKeys.extensionDebugMode)
+        #endif
 
         // A pending request (timer, region) only applies if the app wrote it
         // moments ago. Starting from Control Center gives a plain recording.
@@ -126,6 +130,13 @@ final class SampleHandler: RPBroadcastSampleHandler {
         d.set(0.0, forKey: SharedKeys.livePausedTotal)
         d.set(0.0, forKey: SharedKeys.livePausedAt)
         d.set(now, forKey: SharedKeys.liveHeartbeat)
+
+        if debugMode == 1 {
+            // Bisect: writer only. Stop comes from the red status pill / Control
+            // Center (broadcastFinished) or the timed limit.
+            stage("announced_minimal")
+            return
+        }
 
         events.observe(.pause) { [weak self] in self?.setPaused(true) }
         events.observe(.resume) { [weak self] in self?.setPaused(false) }
@@ -230,6 +241,11 @@ final class SampleHandler: RPBroadcastSampleHandler {
             return
         }
 
+        if debugMode == 2 {
+            // Bisect: no encoder at all — frames are dropped on purpose.
+            if !screenshotDone { screenshotDone = true; stage("frames_no_writer") }
+            return
+        }
         if writer == nil {
             stage("writer_setup")
             setUpWriter(width: CVPixelBufferGetWidth(pixelBuffer),

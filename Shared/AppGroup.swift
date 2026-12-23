@@ -65,6 +65,9 @@ enum SharedKeys {
     static let pendingAnalytics = "pending_analytics_json"
     /// Extension progress marker: requested → started → observers → writer → frames → finished.
     static let extensionStage = "ext_stage"
+    /// Debug bisect for the "invalid broadcast session" failure (Debug chip EXT):
+    /// 0 = full, 1 = writer only (no observers / heartbeat / extras), 2 = everything except the writer.
+    static let extensionDebugMode = "ext_debug_mode"
 }
 
 enum LiveStatus: String {

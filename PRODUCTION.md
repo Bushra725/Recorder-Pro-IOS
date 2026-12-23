@@ -144,3 +144,8 @@ Open `ScreenRecPro.xcodeproj`. First resolve packages (Firebase incl. Messaging 
 2. Firebase Console → Engage → In-App Messaging → your campaign → **Test on device** → paste the FID. Test devices fetch campaigns on every app launch; normal devices fetch at most once per 24 h.
 3. Kill and relaunch the app (FIAM fetches on foreground). For an "on app open" trigger the message shows after launch; for an Analytics-event trigger perform the action (e.g. `feature_complete`); for a custom trigger named **`iam_test`** just tap the **IAM** chip.
 4. The debug chips are Debug-only. Release devices receive campaigns on the normal daily schedule.
+
+### 2026-12-23 (evening)
+- **Interstitial cool-down** is the only cadence now: `interstitial_exit_interval` default 1, `interstitial_cooldown_seconds` counted from the moment the previous interstitial was **dismissed**; a leave during the cool-down is simply free (nothing "owed"). The old 8 s global gap between full-screen ads is gone — `app_open_cooldown_seconds` applies to app-open ads only. All timers come from Remote Config (`app_open_launch_window_seconds` added for the deferred launch ad).
+- Screenshot (idle) shows a "📸 Screenshot captured" toast immediately, then the Edit / Not now dialog.
+- Debug chips: **CD** (live countdown, tap = reset), **EXT n** (broadcast bisect: 0 full · 1 writer only · 2 no writer), **FID** (alert with the full Installation ID + Copy; also copied automatically), **FCM**. IAM / PUSH chips removed. When a previous capture died, Home shows a "Broadcast extension diagnostics" alert with the last stage reached — send that stage name.
