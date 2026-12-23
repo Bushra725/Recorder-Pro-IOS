@@ -657,3 +657,5 @@
 "review_good" = "Gut";
 "review_not_really" = "Nicht wirklich";
 "ios_rate_thanks" = "Danke! Falls die Bewertungsabfrage nicht erschien, begrenzt iOS sie – du kannst uns jederzeit im App Store bewerten.";
+"ios_broadcast_writer_failed" = "Aufnahme konnte nicht starten: Der Video-Encoder ließ sich nicht initialisieren. Versuche den Normal-Modus oder eine niedrigere Auflösung in den Einstellungen.";
+"ios_notifications_on" = "Benachrichtigungen sind aktiviert";

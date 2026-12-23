@@ -17,6 +17,8 @@ final class RecordingController: ObservableObject {
     @Published private(set) var status: LiveStatus = .idle
     @Published private(set) var elapsed: TimeInterval = 0
     @Published var notice: String?
+    /// True for one frame while the in-app screenshot is taken (overlays hide themselves).
+    @Published private(set) var capturingScreen = false
 
     private let events = DarwinObserver()
     private var ticker: Timer?
@@ -43,8 +45,39 @@ final class RecordingController: ObservableObject {
         AppAnalytics.recordRequested(source: source, captureMode: "broadcast")
         Prefs.shared.publishCaptureSettings(limitSeconds: limitSeconds, region: region)
         AdsManager.shared.suppressAppOpenBriefly(60)
+        releaseHostAudio()
+        reportPreviousExtensionDeath()
         presentBroadcastPicker()
         armPickerTimeout()
+    }
+
+    /// ReplayKit refuses to start a broadcast ("Attempted to start an invalid
+    /// broadcast session") while the host app holds a record-capable or active
+    /// audio session — e.g. `.playAndRecord` left behind by the facecam
+    /// recorder, or the UI-sound engine activating the session at that moment.
+    /// Park the app's audio before the system sheet opens, and keep it parked
+    /// while the capture runs.
+    private func releaseHostAudio() {
+        SoundFx.suspendAudio()
+        let session = AVAudioSession.sharedInstance()
+        try? session.setCategory(.ambient, mode: .default, options: [.mixWithOthers])
+        try? session.setActive(false, options: [.notifyOthersOnDeactivation])
+    }
+
+    /// The extension leaves a stage marker in the App Group while it runs; if a
+    /// previous run never reached `finished`, say where it died (GA4 app_error,
+    /// toast in Debug builds) — the only way to see an extension crash in the field.
+    private func reportPreviousExtensionDeath() {
+        let d = AppGroup.defaults
+        if let stage = d.string(forKey: SharedKeys.extensionStage), stage != "finished", !stage.isEmpty {
+            AppAnalytics.appError(category: "recording_error", code: "EXT_DIED_AT_\(stage.uppercased())",
+                                  message: "broadcast extension ended at stage \(stage)",
+                                  feature: AppAnalytics.Feature.recording, trigger: "btn_record", isFatal: true)
+            #if DEBUG
+            notice = "Last capture died at: \(stage)"
+            #endif
+        }
+        d.set("requested", forKey: SharedKeys.extensionStage)
     }
 
     /// The system broadcast sheet gives no cancel callback. If no capture starts
@@ -128,17 +161,42 @@ final class RecordingController: ObservableObject {
         SoundFx.shutter()
     }
 
-    /// Screenshot while nothing is recording: same capture permission as a
-    /// recording (iOS broadcast sheet), then the extension grabs one frame and stops.
+    /// Screenshot while nothing is recording: an instant capture of the app's
+    /// screen (what the reference app does) — no system sheet. During a
+    /// recording the broadcast extension grabs the frame instead, so other
+    /// apps are captured too.
     func screenshotCapture(source: String = "home") {
         guard !isBusy else { screenshot(source: source); return }
+        guard !capturingScreen,
+              let window = UIApplication.shared.connectedScenes
+                .compactMap({ $0 as? UIWindowScene }).flatMap(\.windows).first(where: \.isKeyWindow) else { return }
         AppAnalytics.screenshotTaken(source: source)
-        AppAnalytics.featureStep(AppAnalytics.Feature.screenshot, step: 2, name: "broadcast_picker_shown")
-        Prefs.shared.publishCaptureSettings(limitSeconds: 0, region: nil, screenshotOnly: true)
-        AdsManager.shared.suppressAppOpenBriefly(60)
-        notice = L("ios_screenshot_switch_hint")
-        presentBroadcastPicker()
-        armPickerTimeout(screenshot: true)
+        capturingScreen = true          // floating ball / brush toolbar hide for this frame
+        onMain(after: 0.06) { [weak self] in
+            guard let self else { return }
+            let bounds = window.bounds
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = UIScreen.main.scale
+            let image = UIGraphicsImageRenderer(bounds: bounds, format: format).image { _ in
+                window.drawHierarchy(in: bounds, afterScreenUpdates: true)
+            }
+            self.capturingScreen = false
+            SoundFx.shutter()
+            AppAnalytics.featureStep(AppAnalytics.Feature.screenshot, step: 2, name: "processing_started")
+            Task {
+                if let saved = await MediaLibrary.shared.addImage(image, prefix: "Screenshot") {
+                    AppAnalytics.screenshotSaved(sizeKb: AppAnalytics.fileSizeKb(saved))
+                    if Prefs.shared.hideResultPopup {
+                        self.notice = L("screenshot_saved_title")
+                    } else {
+                        PostProcessor.shared.lastScreenshot = saved
+                    }
+                } else {
+                    self.notice = L("export_failed")
+                    AppAnalytics.featureComplete(AppAnalytics.Feature.screenshot, status: "failed", errorReason: "library_add_failed")
+                }
+            }
+        }
     }
 
     // MARK: - State
@@ -178,7 +236,9 @@ final class RecordingController: ObservableObject {
     private func onStarted() {
         pendingRequestID = 0
         discardPicker()
-        SoundFx.recordStart()
+        // Haptic only — no sound while the broadcast is live (it would be
+        // recorded, and activating our audio session at start can invalidate it).
+        SoundFx.confirmHaptic()
         sync()
         let p = Prefs.shared
         AppAnalytics.recordStarted(
@@ -228,6 +288,7 @@ final class RecordingController: ObservableObject {
         discardPicker()
         sync()
         PostProcessor.shared.collect()
+        SoundFx.resumeAudio()
     }
 
     private func startLiveActivity() {

@@ -132,3 +132,15 @@ Open `ScreenRecPro.xcodeproj`. First resolve packages (Firebase incl. Messaging 
 - UMP: if consent info cannot be fetched twice in a row (offline / no message published in AdMob), the SDK now starts anyway (ATT still runs) instead of leaving the app with no ads; UMP is retried on the next foreground.
 - Cold-start app-open: when the ad is not ready at launch (consent/ATT still running), it is shown as soon as it loads, within a 25 s launch window and only on an untouched Home.
 - `tools/gen_xcodeproj.py` now pins Google Mobile Ads to exactly 13.13.0 (so regenerating the project keeps the pin).
+
+### 2026-12-23 (later) — broadcast start, instant screenshot
+- **Host audio session** is parked before the system sheet opens (`RecordingController.releaseHostAudio`): `.ambient`, inactive, UI-sound engine stopped. A `.playAndRecord` session left behind by the facecam recorder, or the sound engine activating the session the moment the broadcast begins, makes ReplayKit fail with *"Attempted to start an invalid broadcast session"*. The facecam recorder now restores `.ambient` when it closes; no UI sounds play while a capture is live.
+- Extension start-up trimmed to the essentials; shake detection and the memory-pressure source start 1.5 s later. A **stage marker** (`ext_stage`: requested → started → observers → announced → writer_setup → writer_ok → frames → finished) is kept in the App Group; if a previous capture never reached `finished`, the app logs `app_error EXT_DIED_AT_<stage>` (and shows it as a toast in Debug builds). A writer that fails to initialise now ends the broadcast with a clear message instead of a silent empty recording.
+- **Screenshot button (idle)** is now an instant capture of the app's own screen (window snapshot, flash + shutter, saved to the gallery, result dialog) — the reference app's behaviour. No system sheet. While a recording is running, the extension still grabs the frame so other apps are captured.
+- If the error persists after this build: **delete the app from the device, restart the device, install again.** iOS keeps a stale copy of the broadcast extension after reinstalls; a cached old extension produces exactly this message.
+
+### In-App Messaging — how to test (it is working code; FIAM's fetch rules hide new campaigns)
+1. Tap **FID** (debug chip) → the Firebase Installation ID is on the clipboard.
+2. Firebase Console → Engage → In-App Messaging → your campaign → **Test on device** → paste the FID. Test devices fetch campaigns on every app launch; normal devices fetch at most once per 24 h.
+3. Kill and relaunch the app (FIAM fetches on foreground). For an "on app open" trigger the message shows after launch; for an Analytics-event trigger perform the action (e.g. `feature_complete`); for a custom trigger named **`iam_test`** just tap the **IAM** chip.
+4. The debug chips are Debug-only. Release devices receive campaigns on the normal daily schedule.

@@ -1,4 +1,5 @@
 import FirebaseInAppMessaging
+import FirebaseInstallations
 import FirebaseMessaging
 import Foundation
 import UIKit
@@ -23,6 +24,18 @@ final class PushManager: NSObject {
     static let topics = ["all_users", "ios_users"]
     private(set) var fcmToken: String?
     private var promptScheduled = false
+
+    /// Firebase Installation ID — the "test device" id for In-App Messaging and
+    /// Remote Config test campaigns (Firebase Console asks for it).
+    func fetchInstallationID(_ done: @escaping (String?) -> Void) {
+        Installations.installations().installationID { id, error in
+            if let error {
+                AppAnalytics.appError(category: "push_error", code: "FID_\((error as NSError).code)",
+                                      message: error.localizedDescription, trigger: "debug_chip")
+            }
+            DispatchQueue.main.async { done(id) }
+        }
+    }
 
     // MARK: - Launch
 
@@ -65,24 +78,47 @@ final class PushManager: NSObject {
         if quiet {
             requestAuthorizationNow()
         } else if retriesLeft > 0 {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 30) { [weak self] in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self] in
                 Task { @MainActor in self?.requestWhenQuiet(retriesLeft: retriesLeft - 1) }
             }
         }
     }
 
-    private func requestAuthorizationNow() {
+    /// Explicit user intent (Settings › Notifications, debug chip): ask right
+    /// now; if already denied, open the system Settings page.
+    @MainActor
+    func requestOrOpenSettings() {
+        UNUserNotificationCenter.current().getNotificationSettings { [weak self] settings in
+            DispatchQueue.main.async {
+                switch settings.authorizationStatus {
+                case .notDetermined:
+                    self?.requestAuthorizationNow(trigger: "feature_click")
+                case .denied:
+                    AppAnalytics.permission(type: "notifications", status: "settings_redirect",
+                                            feature: AppAnalytics.Feature.navigation, trigger: "feature_click",
+                                            popup: "settings_redirect_popup")
+                    AdsManager.shared.suppressAppOpenBriefly()
+                    UIApplication.shared.open(URL(string: UIApplication.openSettingsURLString)!)
+                default:
+                    UIApplication.shared.registerForRemoteNotifications()
+                    RecordingController.shared.notice = L("ios_notifications_on")
+                }
+            }
+        }
+    }
+
+    private func requestAuthorizationNow(trigger: String = "auto_on_launch") {
         UNUserNotificationCenter.current().getNotificationSettings { settings in
             switch settings.authorizationStatus {
             case .notDetermined:
                 let attempt = PermissionAttempts.next("notifications")
                 AppAnalytics.permission(type: "notifications", status: "prompt_shown",
                                         feature: AppAnalytics.Feature.navigation,
-                                        trigger: "auto_on_launch", attempt: attempt)
+                                        trigger: trigger, attempt: attempt)
                 UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .badge, .sound]) { granted, error in
                     AppAnalytics.permission(type: "notifications", status: granted ? "granted" : "denied",
                                             feature: AppAnalytics.Feature.navigation,
-                                            trigger: "auto_on_launch", attempt: attempt)
+                                            trigger: trigger, attempt: attempt)
                     if let error {
                         AppAnalytics.appError(category: "push_error", code: "UN_AUTH_\((error as NSError).code)",
                                               message: error.localizedDescription, trigger: "auto_on_launch")
@@ -99,13 +135,93 @@ final class PushManager: NSObject {
 
     // MARK: - APNs callbacks (forwarded from AppDelegate)
 
+    private(set) var apnsTokenHex: String?
+    private(set) var apnsError: String?
+
     func didRegister(deviceToken: Data) {
         Messaging.messaging().apnsToken = deviceToken
+        apnsTokenHex = deviceToken.map { String(format: "%02x", $0) }.joined()
+        apnsError = nil
+        // The FCM token can only be minted once APNs has answered.
+        Messaging.messaging().token { [weak self] token, error in
+            if let token, !token.isEmpty { self?.fcmToken = token; UserDefaults.standard.set(token, forKey: "fcm_token") }
+            if let error {
+                AppAnalytics.appError(category: "push_error", code: "FCM_TOKEN_\((error as NSError).code)",
+                                      message: error.localizedDescription, trigger: "auto_on_launch")
+            }
+        }
     }
 
     func didFailToRegister(error: Error) {
+        apnsError = error.localizedDescription
         AppAnalytics.appError(category: "push_error", code: "APNS_REGISTER_\((error as NSError).code)",
                               message: error.localizedDescription, trigger: "auto_on_launch")
+    }
+
+    // MARK: - Debug helpers (home top-bar chip)
+
+    /// One-line status of the whole push chain, plus the full report on the clipboard.
+    func debugReport(_ done: @escaping (String) -> Void) {
+        UNUserNotificationCenter.current().getNotificationSettings { [weak self] settings in
+            let auth: String
+            switch settings.authorizationStatus {
+            case .authorized: auth = "authorized"
+            case .denied: auth = "DENIED"
+            case .notDetermined: auth = "not asked"
+            case .provisional: auth = "provisional"
+            case .ephemeral: auth = "ephemeral"
+            @unknown default: auth = "unknown"
+            }
+            let apns = self?.apnsTokenHex != nil ? "yes" : (self?.apnsError.map { "FAILED (\($0))" } ?? "no (not yet)")
+            let fcm = (self?.fcmToken ?? UserDefaults.standard.string(forKey: "fcm_token")) ?? ""
+            #if DEBUG
+            let env = "development (sandbox APNs)"
+            #else
+            let env = "production"
+            #endif
+            let full = [
+                "Push diagnostics",
+                "permission: \(auth)",
+                "APNs token: \(self?.apnsTokenHex ?? (self?.apnsError ?? "none"))",
+                "FCM token: \(fcm.isEmpty ? "none" : fcm)",
+                "aps-environment: \(env)",
+                "bundle: \(Bundle.main.bundleIdentifier ?? "?")"
+            ].joined(separator: "\n")
+            DispatchQueue.main.async {
+                UIPasteboard.general.string = full
+                done("Push: perm \(auth) · APNs \(apns) · FCM \(fcm.isEmpty ? "no" : "yes") — report copied")
+            }
+        }
+    }
+
+    /// In-App Messaging test hook: fires the programmatic trigger event
+    /// `iam_test` (create a campaign in Firebase Console with trigger
+    /// "Custom event → iam_test" and the phone added as a test device, then tap
+    /// the IAM chip). Also logs the Analytics event of the same name so an
+    /// Analytics-event trigger works too.
+    func debugTriggerInAppMessage() {
+        InAppMessaging.inAppMessaging().messageDisplaySuppressed = false
+        InAppMessaging.inAppMessaging().triggerEvent("iam_test")
+        AppAnalytics.log("iam_test")
+    }
+
+    /// Proves the display path (permission + delegate + banner) without a server:
+    /// a local notification 5 s from now. Background the app to see the banner.
+    func debugLocalTest() {
+        let content = UNMutableNotificationContent()
+        content.title = "ScreenRec Pro"
+        content.body = "Local test notification — the display path works."
+        content.sound = .default
+        content.userInfo = ["deep_link": "screenrecpro://record", "campaign": "local_test"]
+        let req = UNNotificationRequest(identifier: "srp.debug.local",
+                                        content: content,
+                                        trigger: UNTimeIntervalNotificationTrigger(timeInterval: 5, repeats: false))
+        UNUserNotificationCenter.current().add(req) { error in
+            if let error {
+                AppAnalytics.appError(category: "push_error", code: "LOCAL_TEST_\((error as NSError).code)",
+                                      message: error.localizedDescription, trigger: "debug_chip")
+            }
+        }
     }
 
     // MARK: - Deep links

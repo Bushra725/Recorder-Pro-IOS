@@ -74,8 +74,15 @@ final class SampleHandler: RPBroadcastSampleHandler {
 
     // MARK: - Lifecycle
 
+    /// Progress marker the app reads back if this process dies (see
+    /// `RecordingController.reportPreviousExtensionDeath`).
+    private func stage(_ name: String) {
+        AppGroup.defaults.set(name, forKey: SharedKeys.extensionStage)
+    }
+
     override func broadcastStarted(withSetupInfo setupInfo: [String: NSObject]?) {
         let d = AppGroup.defaults
+        stage("started")
         targetShortEdge = d.object(forKey: SharedKeys.resolution) as? Int ?? 720
         fps = max(15, d.object(forKey: SharedKeys.fps) as? Int ?? 30)
         bitrate = max(1_000_000, d.object(forKey: SharedKeys.bitrate) as? Int ?? 8_000_000)
@@ -127,6 +134,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
         events.observe(.screenshot) { [weak self] in
             self?.queue.async { self?.screenshotRequested = true }
         }
+        stage("observers")
 
         let timer = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .utility))
         timer.schedule(deadline: .now() + 2, repeating: 2)
@@ -135,19 +143,26 @@ final class SampleHandler: RPBroadcastSampleHandler {
         }
         timer.resume()
         heartbeat = timer
-
-        if d.bool(forKey: SharedKeys.shakeToStop) { startShakeDetection() }
-        let pressure = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
-        pressure.setEventHandler { [weak self] in
-            guard let self else { return }
-            self.queueExtensionAnalytics(
-                name: "extension_memory_warning",
-                ["elapsed_ms": self.elapsedMs()]
-            )
-        }
-        pressure.resume()
-        memoryPressure = pressure
         DarwinEvent.started.post()
+        stage("announced")
+
+        // Non-critical extras come up after the session is established, off
+        // the start-up path ReplayKit is watching.
+        let shake = d.bool(forKey: SharedKeys.shakeToStop)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+            guard let self, !self.exitRequested else { return }
+            if shake { self.startShakeDetection() }
+            let pressure = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
+            pressure.setEventHandler { [weak self] in
+                guard let self else { return }
+                self.queueExtensionAnalytics(
+                    name: "extension_memory_warning",
+                    ["elapsed_ms": self.elapsedMs()]
+                )
+            }
+            pressure.resume()
+            self.memoryPressure = pressure
+        }
     }
 
     override func broadcastPaused() { setPaused(true) }
@@ -214,9 +229,21 @@ final class SampleHandler: RPBroadcastSampleHandler {
             return
         }
 
-        if writer == nil { setUpWriter(width: CVPixelBufferGetWidth(pixelBuffer),
-                                       height: CVPixelBufferGetHeight(pixelBuffer),
-                                       firstPTS: pts) }
+        if writer == nil {
+            stage("writer_setup")
+            setUpWriter(width: CVPixelBufferGetWidth(pixelBuffer),
+                        height: CVPixelBufferGetHeight(pixelBuffer),
+                        firstPTS: pts)
+            stage(writer == nil ? "writer_failed" : "writer_ok")
+            if writer == nil {
+                // Nothing will be saved: say so instead of silently dropping frames.
+                queueExtensionAnalytics(name: "record_failed", ["reason": "writer_setup_failed", "error_code": "ERR_WRITER"])
+                DispatchQueue.main.async {
+                    self.finishAndExit(message: NSLocalizedString("ios_broadcast_writer_failed", comment: ""))
+                }
+                return
+            }
+        }
         guard let writer, writer.status == .writing,
               let videoInput, let adaptor, let start = sessionStart else { return }
 
@@ -246,6 +273,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
         }
         guard videoInput.isReadyForMoreMediaData else { return }
         if adaptor.append(pixelBuffer, withPresentationTime: outPTS) {
+            if !lastAppendedVideoPTS.isValid { stage("frames") }
             lastAppendedVideoPTS = outPTS
             if !lockPortrait { orientationVotes[orientation, default: 0] += 1 }
         }
@@ -436,6 +464,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
             d.set(0.0, forKey: SharedKeys.liveStartedAt)
             d.set(0.0, forKey: SharedKeys.livePausedAt)
             d.set(0.0, forKey: SharedKeys.liveHeartbeat)
+            d.set("finished", forKey: SharedKeys.extensionStage)
             DarwinEvent.finished.post()
             completion()
         }

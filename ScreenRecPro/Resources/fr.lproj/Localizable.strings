@@ -657,3 +657,5 @@
 "review_good" = "Bien";
 "review_not_really" = "Pas vraiment";
 "ios_rate_thanks" = "Merci ! Si la fenêtre de notation n’est pas apparue, iOS la limite ; vous pouvez nous noter sur l’App Store à tout moment.";
+"ios_broadcast_writer_failed" = "Impossible de démarrer l’enregistrement : l’encodeur vidéo n’a pas pu s’initialiser. Essayez le mode Normal ou une résolution plus basse dans Réglages.";
+"ios_notifications_on" = "Les notifications sont activées";

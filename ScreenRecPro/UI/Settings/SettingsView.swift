@@ -123,6 +123,10 @@ struct SettingsView: View {
                 Group {
                     header(L("section_others"))
                     row("globe", L("language"), sub: languageSubtitle) { AppAnalytics.tap("btn_language"); onOpenLanguages() }
+                    row("bell.badge", L("ios_notifications"), sub: L("ios_notifications_sub")) {
+                        AppAnalytics.tap("btn_notifications")
+                        PushManager.shared.requestOrOpenSettings()
+                    }
                     toggle("photo.on.rectangle", L("setting_save_to_gallery"),
                            sub: prefs.saveToGallery ? L("ios_save_to_gallery_on") : L("setting_save_to_gallery_off"),
                            value: Binding(get: { prefs.saveToGallery }, set: { prefs.saveToGallery = $0; AppAnalytics.toggle("toggle_save_to_gallery", on: $0) }))

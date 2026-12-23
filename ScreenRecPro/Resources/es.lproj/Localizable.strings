@@ -657,3 +657,5 @@
 "review_good" = "Bien";
 "review_not_really" = "No mucho";
 "ios_rate_thanks" = "¡Gracias! Si no apareció la ventana de valoración, iOS la está limitando; puedes valorarnos en el App Store cuando quieras.";
+"ios_broadcast_writer_failed" = "No se pudo iniciar la grabación: el codificador de vídeo no se inicializó. Prueba el modo Normal o una resolución menor en Ajustes.";
+"ios_notifications_on" = "Las notificaciones están activadas";

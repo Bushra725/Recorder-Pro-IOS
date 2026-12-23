@@ -97,9 +97,26 @@ enum SoundFx {
         return ready
     }
 
+    private static var suspended = false
+
+    /// Stop the engine and keep it stopped: called before a broadcast starts.
+    /// UI sounds would be recorded, and the engine activating the app's audio
+    /// session while ReplayKit is setting up can invalidate the broadcast.
+    static func suspendAudio() {
+        queue.async {
+            suspended = true
+            if engine.isRunning { player.stop(); engine.stop() }
+        }
+    }
+
+    static func resumeAudio() {
+        queue.async { suspended = false }
+    }
+
     private static func play(_ partials: [Partial], _ durationMs: Int) {
         guard Prefs.shared.soundEffects else { return }
         queue.async {
+            guard !suspended, LiveClock.status == .idle else { return }
             guard prepare() else { return }
             if !engine.isRunning { try? engine.start() }
             let key = partials.map { Int($0.hz) }.reduce(durationMs) { $0 &* 31 &+ $1 }

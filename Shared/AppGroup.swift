@@ -63,6 +63,8 @@ enum SharedKeys {
     static let liveHeartbeat = "live_heartbeat"
     /// Written by the broadcast extension; drained by the app for GA4.
     static let pendingAnalytics = "pending_analytics_json"
+    /// Extension progress marker: requested → started → observers → writer → frames → finished.
+    static let extensionStage = "ext_stage"
 }
 
 enum LiveStatus: String {

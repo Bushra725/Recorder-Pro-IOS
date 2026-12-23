@@ -9,6 +9,7 @@ struct BrushOverlay: View {
     let onClose: () -> Void
 
     @StateObject private var model = BrushCanvasModel()
+    @ObservedObject private var rec = RecordingController.shared
     @State private var showPalette = false
     @State private var panelOffset = CGSize(width: 0, height: 0)
     @State private var panelDrag: CGSize = .zero
@@ -22,7 +23,7 @@ struct BrushOverlay: View {
         GeometryReader { geo in
             ZStack(alignment: .topLeading) {
                 drawingLayer(size: geo.size)
-                toolbar(in: geo.size).opacity(capturing ? 0 : 1)
+                toolbar(in: geo.size).opacity(capturing || rec.capturingScreen ? 0 : 1)
                 if flash { Color.white.ignoresSafeArea().transition(.opacity) }
             }
             .frame(width: geo.size.width, height: geo.size.height)

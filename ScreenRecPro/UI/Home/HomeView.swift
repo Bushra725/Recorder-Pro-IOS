@@ -82,7 +82,7 @@ struct HomeView: View {
         .overlay { if post.working { WorkingOverlay(message: post.workingMessage ?? L("please_wait")) } }
         .overlay { if facecamActive { FacecamBubble(onClose: { facecamActive = false }) } }
         .overlay {
-            if prefs.floatingBall {
+            if prefs.floatingBall, !rec.capturingScreen {
                 FloatingBall(
                     onRecord: {
                         AppAnalytics.tap(rec.isBusy ? "btn_stop_recording" : "btn_record_fab", feature: AppAnalytics.Feature.recording)
@@ -277,15 +277,41 @@ struct HomeView: View {
             Text(L("app_name"))
                 .font(.system(size: 26, weight: .bold, design: .rounded))
                 .foregroundStyle(Brand.primary)
-            // Temporary tiny chips — cool-down reset + FCM/FID copy (debug builds).
+            // Temporary tiny chips — cool-down timer, FCM token, FID (debug builds only).
             #if DEBUG
-            debugChip(
-                title: AdsManager.shared.debugInterstitialCooldownRemaining > 0
-                    ? "CD \(AdsManager.shared.debugInterstitialCooldownRemaining)s"
-                    : "CD✓"
-            ) {
-                AdsManager.shared.debugResetInterstitialCooldown()
-                rec.notice = "Interstitial cool-down reset"
+            TimelineView(.periodic(from: .now, by: 1)) { _ in
+                // Live countdown of the Remote-Config interstitial cool-down; tap = reset.
+                debugChip(
+                    title: AdsManager.shared.debugInterstitialCooldownRemaining > 0
+                        ? "CD \(AdsManager.shared.debugInterstitialCooldownRemaining)s"
+                        : "CD✓"
+                ) {
+                    AdsManager.shared.debugResetInterstitialCooldown()
+                    rec.notice = "Interstitial cool-down reset (RC: \(Int(RemoteConfigManager.shared.interstitialCooldownSeconds))s)"
+                }
+            }
+            debugChip(title: "PUSH") {
+                // Not asked yet → permission prompt. Otherwise: status toast, full
+                // report on the clipboard, and a local test notification in 5 s.
+                PushManager.shared.requestOrOpenSettings()
+                PushManager.shared.debugReport { line in
+                    rec.notice = line
+                    if line.contains("perm authorized") || line.contains("perm provisional") {
+                        PushManager.shared.debugLocalTest()
+                        onMain(after: 1.5) { rec.notice = "Local test notification in 5 s — put the app in background" }
+                    }
+                }
+            }
+            debugChip(title: "IAM") {
+                PushManager.shared.debugTriggerInAppMessage()
+                rec.notice = "IAM trigger \"iam_test\" fired — campaign must list this device (FID) as test device"
+            }
+            debugChip(title: "FID") {
+                PushManager.shared.fetchInstallationID { id in
+                    guard let id, !id.isEmpty else { rec.notice = "FID not ready"; return }
+                    UIPasteboard.general.string = id
+                    rec.notice = "FID copied: \(id.prefix(8))…"
+                }
             }
             debugChip(title: "FCM") {
                 let token = PushManager.shared.fcmToken

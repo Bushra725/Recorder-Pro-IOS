@@ -291,7 +291,15 @@ final class FacecamCamera: NSObject, ObservableObject, AVCaptureFileOutputRecord
 
     func stopSession() {
         let session = self.session
-        queue.async { if session.isRunning { session.stopRunning() } }
+        queue.async {
+            if session.isRunning { session.stopRunning() }
+            // Never leave a record-capable session behind: it blocks the next broadcast.
+            let audio = AVAudioSession.sharedInstance()
+            if audio.category == .playAndRecord || audio.category == .record {
+                try? audio.setCategory(.ambient, mode: .default, options: [.mixWithOthers])
+                try? audio.setActive(false, options: [.notifyOthersOnDeactivation])
+            }
+        }
     }
 
     nonisolated func fileOutput(_ output: AVCaptureFileOutput, didStartRecordingTo fileURL: URL,
