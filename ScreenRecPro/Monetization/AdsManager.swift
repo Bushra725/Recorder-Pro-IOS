@@ -90,7 +90,19 @@ final class AdsManager: NSObject, ObservableObject {
                                           trigger: "auto_on_launch", isFatal: false)
                     self.consentFlowRunning = false
                     self.updatePrivacyOptionsFlag()
-                    if ConsentInformation.shared.canRequestAds { self.afterConsent(skipATTDelay: false) }
+                    self.umpFailures += 1
+                    if ConsentInformation.shared.canRequestAds {
+                        self.afterConsent(skipATTDelay: false)
+                    } else if self.umpFailures >= 2 {
+                        // Consent info unreachable twice (no network, or no consent
+                        // message published in AdMob yet): do not leave the app with
+                        // no ads at all — run ATT and start the SDK; UMP is retried
+                        // on the next foreground and will gate EEA traffic then.
+                        AppAnalytics.ad(status: "consent_fallback_start", format: "sdk", placement: "app_launch")
+                        self.afterConsent(skipATTDelay: false, force: true)
+                    } else {
+                        onMain(after: 5) { [weak self] in self?.start() }
+                    }
                     return
                 }
                 guard let vc = UIApplication.topViewController() else {
@@ -146,9 +158,10 @@ final class AdsManager: NSObject, ObservableObject {
     }
 
     private var attRequested = false
+    private var umpFailures = 0
 
-    private func afterConsent(skipATTDelay: Bool) {
-        guard ConsentInformation.shared.canRequestAds, !sdkReady else { return }
+    private func afterConsent(skipATTDelay: Bool, force: Bool = false) {
+        guard force || ConsentInformation.shared.canRequestAds, !sdkReady else { return }
         if attRequested { startSDK(); return }
         attRequested = true
         // ATT after the consent form, and only once the app is active.
@@ -338,6 +351,7 @@ final class AdsManager: NSObject, ObservableObject {
                 }
                 self.appOpen = ad
                 self.appOpenLoadedAt = Date()
+                self.showLaunchAppOpenIfStillFresh()
             }
         }
     }
@@ -467,7 +481,7 @@ final class AdsManager: NSObject, ObservableObject {
             AppAnalytics.ad(status: "skipped_disabled", format: "app_open", placement: placement, unitId: AdConfig.appOpen)
             onDone(); return
         }
-        if placement == "app_launch", !rc.appOpenShowOnLaunch { onDone(); return }
+        if placement.hasPrefix("app_launch"), !rc.appOpenShowOnLaunch { onDone(); return }
         // Never right after a recording: the user came back to see their video.
         guard canShowFullscreen(), Date() > suppressUntil,
               !PostProcessor.hasPendingCaptures, !PostProcessor.shared.working,
@@ -480,12 +494,30 @@ final class AdsManager: NSObject, ObservableObject {
                 AppAnalytics.ad(status: "not_ready", format: "app_open", placement: placement, unitId: AdConfig.appOpen)
                 loadAppOpen()
             }
+            if placement == "app_launch" {
+                // Consent/ATT usually finish after the splash: show the launch ad as
+                // soon as it loads, while the user is still on a fresh home screen.
+                launchAppOpenDeadline = Date().addingTimeInterval(25)
+            }
             onDone()
             return
         }
         appOpen = nil
         pendingDone = onDone
         present(ad, format: "app_open", placement: placement, unit: AdConfig.appOpen, from: vc)
+    }
+
+    private var launchAppOpenDeadline: Date?
+
+    /// Deferred cold-start app-open: only within the launch window, only on
+    /// the untouched home screen (no feature, sheet, paywall or capture).
+    private func showLaunchAppOpenIfStillFresh() {
+        guard let deadline = launchAppOpenDeadline else { return }
+        launchAppOpenDeadline = nil
+        guard Date() < deadline, Router.shared.route == nil, Router.shared.paywall == nil,
+              !RecordingController.shared.isBusy, !RecordingController.shared.captureRequestPending,
+              UIApplication.shared.applicationState == .active else { return }
+        showAppOpenIfAvailable(placement: "app_launch_deferred")
     }
 
     // MARK: - Interstitial on leaving a feature

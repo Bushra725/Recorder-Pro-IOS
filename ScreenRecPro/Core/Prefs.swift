@@ -211,6 +211,32 @@ final class Prefs: ObservableObject {
         set { store(newValue, "rated") }
     }
 
+    /// In-app "Enjoying ScreenRec Pro?" panel after the first recording — once.
+    var reviewPanelShown: Bool {
+        get { d.bool(forKey: "review_panel_shown") }
+        set { store(newValue, "review_panel_shown") }
+    }
+
+    // MARK: floating ball (in-app)
+
+    var floatingBall: Bool {
+        get { d.bool(forKey: "floating_ball") }
+        set { store(newValue, "floating_ball") }
+    }
+
+    /// Normalised (0…1) resting position of the floating ball.
+    var floatingBallPosition: CGPoint {
+        get {
+            let x = d.object(forKey: "fb_x") as? Double ?? 0.94
+            let y = d.object(forKey: "fb_y") as? Double ?? 0.62
+            return CGPoint(x: x, y: y)
+        }
+        set {
+            d.set(Double(newValue.x), forKey: "fb_x")
+            d.set(Double(newValue.y), forKey: "fb_y")
+        }
+    }
+
     // MARK: monetisation (written by Entitlements / AdsManager)
 
     /// True only while StoreKit reports an active subscription or the lifetime purchase.

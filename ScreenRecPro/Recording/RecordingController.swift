@@ -28,8 +28,7 @@ final class RecordingController: ObservableObject {
         events.observe(.finished) { [weak self] in self?.onFinished() }
         events.observe(.screenshotSaved) { [weak self] in
             self?.pendingRequestID = 0
-            self?.picker?.removeFromSuperview()
-            self?.picker = nil
+            self?.discardPicker()
             PostProcessor.shared.collect()
         }
     }
@@ -77,21 +76,32 @@ final class RecordingController: ObservableObject {
             return
         }
         AppAnalytics.broadcastPickerShown()
-        let p = picker ?? RPSystemBroadcastPickerView(frame: CGRect(x: -100, y: -100, width: 44, height: 44))
+        // Always a fresh picker. Re-using one after a finished broadcast, or
+        // triggering its button twice, makes ReplayKit fail the next session
+        // with "Attempted to start an invalid broadcast session".
+        discardPicker()
+        let p = RPSystemBroadcastPickerView(frame: CGRect(x: -100, y: -100, width: 44, height: 44))
         p.preferredExtension = AppConfig.broadcastExtensionID
         // The mic switch lives on the system sheet; the user's audio choice decides
         // whether the extension keeps those samples.
         p.showsMicrophoneButton = true
         p.alpha = 0.011
-        if p.superview == nil { window.addSubview(p) }
+        window.addSubview(p)
         picker = p
-        // The picker exposes no API to open itself; tapping its button is the
+        // The picker exposes no API to open itself; tapping its button once is the
         // documented-by-practice way, used by every iOS screen recorder.
-        for case let button as UIButton in p.subviews {
+        if let button = p.subviews.compactMap({ $0 as? UIButton }).first {
             button.sendActions(for: .touchUpInside)
-            button.sendActions(for: .allTouchEvents)
-            break
+        } else {
+            AppAnalytics.recordFailed(reason: "picker_button_missing")
         }
+    }
+
+    /// Remove the hidden picker once a session started or ended — the next
+    /// request creates a new one.
+    private func discardPicker() {
+        picker?.removeFromSuperview()
+        picker = nil
     }
 
     // MARK: - Controls
@@ -167,6 +177,7 @@ final class RecordingController: ObservableObject {
 
     private func onStarted() {
         pendingRequestID = 0
+        discardPicker()
         SoundFx.recordStart()
         sync()
         let p = Prefs.shared
@@ -214,6 +225,7 @@ final class RecordingController: ObservableObject {
     }
 
     private func onFinished() {
+        discardPicker()
         sync()
         PostProcessor.shared.collect()
     }

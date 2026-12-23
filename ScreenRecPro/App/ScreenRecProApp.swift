@@ -89,6 +89,8 @@ struct RootView: View {
         .environment(\.layoutDirection, localizer.layoutDirection)
         .preferredColorScheme(colorScheme)
         .tint(Brand.primary)
+        .buttonStyle(HapticButtonStyle())   // light tap haptic on every button (Settings › Haptics)
+        .onAppear { SoundFx.warmUpHaptics() }
         .onChange(of: scenePhase) { phase in
             switch phase {
             case .active:
@@ -136,6 +138,22 @@ struct RootView: View {
         }
         // Notification permission: once, after consent/ATT settled, never over another dialog.
         PushManager.shared.requestAuthorizationIfNeeded(after: RemoteConfigManager.shared.pushPromptDelaySeconds)
+    }
+}
+
+/// Default button style for the whole app: identical look to `.automatic`,
+/// plus the light tap haptic Android's buttons give. Buttons that set their
+/// own style (bordered, plain, PrimaryButtonStyle …) are unaffected; menus,
+/// alerts and toolbars render their items natively and are also unaffected.
+struct HapticButtonStyle: PrimitiveButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        Button(role: configuration.role) {
+            SoundFx.tapHaptic()
+            configuration.trigger()
+        } label: {
+            configuration.label
+        }
+        .buttonStyle(.automatic)
     }
 }
 

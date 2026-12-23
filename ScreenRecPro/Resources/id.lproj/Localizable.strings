@@ -641,5 +641,19 @@
 "ios_notifications" = "Notifikasi";
 "ios_notifications_sub" = "Tips, fitur baru, dan penawaran";
 
-"ios_broadcast_screenshot_saved" = "Tangkapan layar disimpan. Buka ScreenRec Pro untuk melihatnya.";
+"ios_broadcast_screenshot_saved" = "✓ Tangkapan layar disimpan di ScreenRec Pro (bukan kesalahan — tangkapan berhenti sendiri setelah satu bingkai).";
 "ios_screenshot_switch_hint" = "Pindah ke layar yang ingin diambil — tangkapan dibuat sesaat setelah dimulai.";
+
+/* Floating ball, brush overlay, facecam bubble, review panel */
+"ios_tool_floating_ball" = "Bola mengambang";
+"ios_floating_ball_on" = "Bola mengambang aktif — seret ke bawah untuk menyembunyikan";
+"ios_floating_ball_off" = "Bola mengambang disembunyikan";
+"ios_floating_ball_drop_to_hide" = "Lepas di sini untuk menyembunyikan";
+"ios_brush_overlay_on" = "Kuas aktif — gambar di mana saja, ketuk ✕ untuk selesai";
+"ios_camera_denied" = "Akses kamera untuk ScreenRec Pro dimatikan. Aktifkan di Pengaturan untuk memakai facecam.";
+"stop_recording" = "Berhenti";
+"review_title" = "Suka ScreenRec Pro?";
+"review_body" = "Anda telah membuat %d video dengan ScreenRec Pro. Bagaimana sejauh ini?";
+"review_good" = "Bagus";
+"review_not_really" = "Kurang";
+"ios_rate_thanks" = "Terima kasih! Jika jendela penilaian tidak muncul, iOS membatasinya — Anda dapat menilai kami di App Store kapan saja.";

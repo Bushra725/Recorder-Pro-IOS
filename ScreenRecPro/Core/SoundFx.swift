@@ -40,9 +40,33 @@ enum SoundFx {
     static func confirmHaptic() { haptic(.medium) }
     static func dismissHaptic() { haptic(.rigid) }
 
+    /// Long-lived, pre-warmed generators. A generator created and dropped in
+    /// the same run-loop turn is frequently deallocated before the Taptic
+    /// Engine fires — which is why taps felt dead. Prepared generators fire
+    /// with no latency; `prepare()` is re-armed after every impact.
+    @MainActor private static var generators: [UIImpactFeedbackGenerator.FeedbackStyle: UIImpactFeedbackGenerator] = [:]
+    @MainActor private static var lastHapticAt = Date.distantPast
+
+    @MainActor
+    static func warmUpHaptics() {
+        for style in [UIImpactFeedbackGenerator.FeedbackStyle.light, .medium, .rigid] {
+            let g = UIImpactFeedbackGenerator(style: style)
+            g.prepare()
+            generators[style] = g
+        }
+    }
+
     private static func haptic(_ style: UIImpactFeedbackGenerator.FeedbackStyle) {
         guard Prefs.shared.haptics else { return }
-        DispatchQueue.main.async { UIImpactFeedbackGenerator(style: style).impactOccurred() }
+        Task { @MainActor in
+            // Collapse the tap-style haptic + a button-style haptic into one.
+            if style == .light, Date().timeIntervalSince(lastHapticAt) < 0.06 { return }
+            lastHapticAt = Date()
+            if generators.isEmpty { warmUpHaptics() }
+            let g = generators[style] ?? UIImpactFeedbackGenerator(style: style)
+            g.impactOccurred()
+            g.prepare()
+        }
     }
 
     // MARK: - Synthesis

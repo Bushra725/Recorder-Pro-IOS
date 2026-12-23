@@ -29,6 +29,11 @@ struct HomeView: View {
     @State private var pendingRegion: CGRect?
     @State private var pickerPurpose: MediaPickerPurpose?
     @State private var shareItems: [URL] = []
+    // In-app overlays (iOS stand-ins for Android's floating services).
+    @State private var brushActive = false
+    @State private var facecamActive = false
+    @State private var showReviewPrompt = false
+    @State private var reviewPending = false
 
     var body: some View {
         withAlerts(withSheets(layout))
@@ -75,9 +80,39 @@ struct HomeView: View {
         .overlay(alignment: .top) { EngagementEventHost() }
         .toast($rec.notice)
         .overlay { if post.working { WorkingOverlay(message: post.workingMessage ?? L("please_wait")) } }
+        .overlay { if facecamActive { FacecamBubble(onClose: { facecamActive = false }) } }
+        .overlay {
+            if prefs.floatingBall {
+                FloatingBall(
+                    onRecord: {
+                        AppAnalytics.tap(rec.isBusy ? "btn_stop_recording" : "btn_record_fab", feature: AppAnalytics.Feature.recording)
+                        if rec.isBusy { rec.stop() } else { startRecording() }
+                    },
+                    onScreenshot: {
+                        if rec.isBusy { rec.screenshot(source: "floating_ball") } else { rec.screenshotCapture(source: "floating_ball") }
+                    },
+                    onBrush: { enableBrush() },
+                    onFacecam: { facecamActive.toggle() },
+                    onDiscard: {
+                        prefs.floatingBall = false
+                        rec.notice = L("ios_floating_ball_off")
+                    }
+                )
+            }
+        }
+        .overlay { if brushActive { BrushOverlay(onClose: { brushActive = false }) } }
         .onAppear {
             library.reload()
             if !prefs.firstRecordPromptShown && prefs.totalRecordings == 0 { showFirstPrompt = true }
+        }
+        .onChange(of: post.lastVideo == nil) { dismissed in
+            // First recording saved and its result dialog closed → review panel.
+            if dismissed, prefs.totalRecordings >= 1, !prefs.reviewPanelShown { reviewPending = true }
+            maybeShowReviewPanel()
+        }
+        .onChange(of: prefs.totalRecordings) { n in
+            // Result pop-up disabled in Settings: trigger straight from the counter.
+            if n >= 1, prefs.hideResultPopup, !prefs.reviewPanelShown { reviewPending = true; maybeShowReviewPanel() }
         }
         .onChange(of: tab) { newTab in
             // Leaving Settings can leave a GADMediaView floating on the window
@@ -87,7 +122,7 @@ struct HomeView: View {
             }
         }
         .onChange(of: router.route == nil) { closed in
-            if closed { AdsManager.shared.maybeShowOwedInterstitial() }
+            if closed { AdsManager.shared.maybeShowOwedInterstitial(); maybeShowReviewPanel() }
         }
         .onReceive(NotificationCenter.default.publisher(for: .srpOpenTab)) { note in
             // Push / In-App Messaging deep links.
@@ -174,6 +209,7 @@ struct HomeView: View {
                              entry: "home_card")
         }
         .sheet(item: $router.paywall) { reason in PaywallView(reason: reason) }
+        .sheet(isPresented: $showReviewPrompt) { ReviewPromptView() }
         .sheet(isPresented: Binding(get: { !shareItems.isEmpty }, set: { if !$0 { shareItems = [] } })) {
             ShareSheet(items: shareItems)
         }
@@ -219,7 +255,7 @@ struct HomeView: View {
             Button(L("save"), role: .cancel) {
                 AppAnalytics.tap("btn_result_save", feature: AppAnalytics.Feature.recording)
                 post.lastVideo = nil
-                Engagement.shared.maybeRequestReview()
+                if prefs.reviewPanelShown { Engagement.shared.maybeRequestReview() }
             }
         } message: { Text(L("ios_saved_to_library")) }
         .alert(L("screenshot_saved_title"), isPresented: Binding(
@@ -310,20 +346,15 @@ struct HomeView: View {
     #endif
 
     private var toolsRow: some View {
-        HStack {
-            ToolCircle(icon: "scribble.variable", label: L("tool_brush"), selected: false) {
-                // iOS cannot draw over other apps — open the same 2×5 tool panel on a canvas.
-                AppAnalytics.tap("btn_tool_brush")
-                router.open(.brush)
+        HStack(spacing: 0) {
+            ToolCircle(icon: "scribble.variable", label: L("tool_brush"), selected: brushActive) {
+                AppAnalytics.tap("btn_tool_brush", value: brushActive ? "off" : "on")
+                if brushActive { brushActive = false } else { enableBrush() }
             }
-            ToolCircle(icon: "person.crop.rectangle", label: L("tool_facecam"), selected: false) {
-                AppAnalytics.tap("btn_tool_facecam")
-                // Prefer latest library video so the camera opens immediately (reaction flow).
-                if let latest = library.videos.first {
-                    router.open(.facecam(latest.url))
-                } else {
-                    pickerPurpose = .facecam
-                }
+            ToolCircle(icon: "person.crop.rectangle", label: L("tool_facecam"), selected: facecamActive) {
+                AppAnalytics.tap("btn_tool_facecam", value: facecamActive ? "off" : "on")
+                if !facecamActive { AppAnalytics.featureStart(AppAnalytics.Feature.facecam) }
+                facecamActive.toggle()
             }
             ToolCircle(icon: "camera.viewfinder", label: L("action_screenshot"), selected: false) {
                 AppAnalytics.tap("btn_tool_screenshot", value: rec.isBusy ? "recording" : "idle")
@@ -333,6 +364,11 @@ struct HomeView: View {
                     rec.screenshotCapture(source: "home")
                 }
             }
+            ToolCircle(icon: "circle.circle", label: L("ios_tool_floating_ball"), selected: prefs.floatingBall) {
+                prefs.floatingBall.toggle()
+                AppAnalytics.toggle("toggle_floating_ball", on: prefs.floatingBall)
+                rec.notice = prefs.floatingBall ? L("ios_floating_ball_on") : L("ios_floating_ball_off")
+            }
             ToolCircle(icon: "platter.2.filled.iphone",
                        label: L("ios_tool_live_controls"), selected: prefs.liveControls) {
                 prefs.liveControls.toggle()
@@ -341,7 +377,28 @@ struct HomeView: View {
             }
         }
         .padding(.vertical, 8)
-        .padding(.horizontal, 12)
+        .padding(.horizontal, 8)
+    }
+
+    /// Brush overlay: draw over the app's screens with the floating toolbar.
+    private func enableBrush() {
+        guard !brushActive else { return }
+        AppAnalytics.featureStart(AppAnalytics.Feature.brush)
+        AppAnalytics.featureStep(AppAnalytics.Feature.brush, step: 1, name: "canvas_opened")
+        rec.notice = L("ios_brush_overlay_on")
+        withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) { brushActive = true }
+    }
+
+    /// Shows the one-time review panel once nothing else is on screen.
+    private func maybeShowReviewPanel() {
+        guard reviewPending, !prefs.reviewPanelShown, router.route == nil, router.paywall == nil,
+              post.lastVideo == nil, !rec.isBusy, !showReviewPrompt else { return }
+        reviewPending = false
+        onMain(after: 0.7) {
+            guard !prefs.reviewPanelShown else { return }
+            AppAnalytics.viewPromotion(name: "review_prompt", slot: "first_recording_saved")
+            showReviewPrompt = true
+        }
     }
 
     private var bottomBar: some View {

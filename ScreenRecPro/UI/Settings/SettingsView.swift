@@ -146,11 +146,7 @@ struct SettingsView: View {
                         }
                     }
                     row("square.and.arrow.up", L("share"), sub: L("setting_share_sub")) { AppAnalytics.appShared(source: AppAnalytics.Screen.settings); share = true }
-                    row("star", L("ios_rate_app")) {
-                        AppAnalytics.tap("btn_rate_us")
-                        if let url = AppConfig.writeReviewURL { AdsManager.shared.suppressAppOpenBriefly(); UIApplication.shared.open(url) }
-                        else { Engagement.shared.maybeRequestReview() }
-                    }
+                    row("star", L("ios_rate_app")) { Engagement.shared.rateUs() }
                     row("envelope", L("send_feedback"), sub: AppConfig.supportEmail) { Feedback.email() }
                     row("hand.raised", L("setting_privacy"), sub: L("setting_privacy_sub")) { AppAnalytics.tap("btn_privacy_policy"); showPrivacy = true }
                     if ads.privacyOptionsRequired {

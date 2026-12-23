@@ -205,6 +205,22 @@ final class FacecamCamera: NSObject, ObservableObject, AVCaptureFileOutputRecord
         isFront = true
     }
 
+    /// Preview-only session for the floating facecam bubble: camera permission
+    /// only (no microphone), front camera, session running.
+    func startPreview() async -> Bool {
+        let camOK = await AVCaptureDevice.requestAccess(for: .video)
+        AppAnalytics.permissionResult(permission: "camera", granted: camOK)
+        guard camOK else { return false }
+        let ok = await installCamera(position: .front, includeMic: false)
+        if ok {
+            let session = self.session
+            queue.async { if !session.isRunning { session.startRunning() } }
+        }
+        ready = ok
+        isFront = true
+        return ok
+    }
+
     /// Flip between front and back — same as Android Facecam double-tap flip.
     func switchCamera() {
         guard ready, !switching, !output.isRecording else { return }
@@ -223,6 +239,7 @@ final class FacecamCamera: NSObject, ObservableObject, AVCaptureFileOutputRecord
             queue.async {
                 session.beginConfiguration()
                 if includeMic { session.sessionPreset = .high }
+                else if session.inputs.isEmpty { session.sessionPreset = .medium }
                 if let current = self.videoInput {
                     session.removeInput(current)
                     self.videoInput = nil

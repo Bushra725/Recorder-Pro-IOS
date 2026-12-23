@@ -641,5 +641,19 @@
 "ios_notifications" = "Benachrichtigungen";
 "ios_notifications_sub" = "Tipps, neue Funktionen und Angebote";
 
-"ios_broadcast_screenshot_saved" = "Screenshot gespeichert. Öffne ScreenRec Pro, um ihn anzusehen.";
+"ios_broadcast_screenshot_saved" = "✓ Screenshot in ScreenRec Pro gespeichert (kein Fehler – die Aufnahme endet nach einem Bild von selbst).";
 "ios_screenshot_switch_hint" = "Wechsle zum Bildschirm, den du aufnehmen willst – der Screenshot wird kurz nach dem Start gemacht.";
+
+/* Floating ball, brush overlay, facecam bubble, review panel */
+"ios_tool_floating_ball" = "Schwebender Ball";
+"ios_floating_ball_on" = "Schwebender Ball an – nach unten ziehen zum Ausblenden";
+"ios_floating_ball_off" = "Schwebender Ball ausgeblendet";
+"ios_floating_ball_drop_to_hide" = "Hier loslassen zum Ausblenden";
+"ios_brush_overlay_on" = "Pinsel an – überall zeichnen, ✕ zum Beenden";
+"ios_camera_denied" = "Der Kamerazugriff für ScreenRec Pro ist aus. Aktiviere ihn in den Einstellungen für die Facecam.";
+"stop_recording" = "Stopp";
+"review_title" = "Gefällt dir ScreenRec Pro?";
+"review_body" = "Du hast %d Video(s) mit ScreenRec Pro erstellt. Wie läuft es?";
+"review_good" = "Gut";
+"review_not_really" = "Nicht wirklich";
+"ios_rate_thanks" = "Danke! Falls die Bewertungsabfrage nicht erschien, begrenzt iOS sie – du kannst uns jederzeit im App Store bewerten.";

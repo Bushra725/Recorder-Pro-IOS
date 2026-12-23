@@ -114,3 +114,21 @@ Dimensions: `screen_name`, `previous_screen`, `entry_method`, `feature_category`
 ## Open in Xcode
 
 Open `ScreenRecPro.xcodeproj`. First resolve packages (Firebase incl. Messaging + InAppMessaging, Google Mobile Ads 13.13.0, UMP, Adjust). Sign all three targets with your Team.
+
+## Changelog — 2026-12-23
+
+**Broadcast start failure ("Attempted to start an invalid broadcast session")**
+- `RecordingController.presentBroadcastPicker` now creates a **fresh `RPSystemBroadcastPickerView` for every request** and triggers its button **once** (`.touchUpInside`). The previous code re-used one picker across sessions and fired `.touchUpInside` + `.allTouchEvents` (two session starts) — ReplayKit then fails the next session with that message. The picker is removed on started / finished / screenshot-saved.
+- The extension keeps `NSMicrophoneUsageDescription` (needed when the sheet's Microphone toggle is on).
+- The one-frame screenshot capture ends with iOS's standard "has stopped due to: …" dialog — that is iOS, not an error; the message now starts with "✓ Screenshot saved".
+
+**New in-app overlays (Home)**
+- `UI/Overlays/FloatingBall.swift` — draggable ball (Record/Stop, Screenshot, Brush, Facecam); drag to the bottom-centre drop zone to hide; position remembered (`Prefs.floatingBall*`). Toggle: tools row › Floating ball.
+- `Brush/BrushOverlay.swift` — Brush now draws **over the app's own screens** with the floating 2×5 toolbar pill (pen, marker, rect, oval, arrow · fill, screenshot, colour/size, eraser, undo/long-press clear) and ✕ to finish. The toolbar screenshot saves the screen + drawing to the gallery. (`BrushCanvasView` stays for "draw on a photo".)
+- `Facecam/FacecamBubble.swift` — Facecam tool asks for camera permission and shows a mini live-camera bubble: drag, pinch or tap-to-resize, flip camera (button or double-tap), round/square, close. On-screen, so it is captured by an in-app screen recording. The reaction recorder (`FacecamRecorderView`) is still available from Edit › Facecam.
+- `Engagement/ReviewPromptView.swift` — "Enjoying ScreenRec Pro?" panel shown once after the first recording is saved: **Good** → App Store rating prompt (`SKStoreReviewController`), **Not really** → feedback e-mail.
+
+**Ads**
+- UMP: if consent info cannot be fetched twice in a row (offline / no message published in AdMob), the SDK now starts anyway (ATT still runs) instead of leaving the app with no ads; UMP is retried on the next foreground.
+- Cold-start app-open: when the ad is not ready at launch (consent/ATT still running), it is shown as soon as it loads, within a 25 s launch window and only on an untouched Home.
+- `tools/gen_xcodeproj.py` now pins Google Mobile Ads to exactly 13.13.0 (so regenerating the project keeps the pin).

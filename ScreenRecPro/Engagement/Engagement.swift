@@ -127,6 +127,27 @@ final class Engagement: ObservableObject {
     // 5 saved recordings and at least one achievement — the same bar Android's
     // README sets.
 
+    /// Settings › Rate us (explicit user intent). Opens the App Store review
+    /// page when `AppConfig.appStoreID` is set; before the app exists on App
+    /// Store Connect it shows Apple's in-app rating prompt instead. Note Apple's
+    /// rules for that prompt: always shown in Xcode/dev builds, never in
+    /// TestFlight, at most 3 times a year in App Store builds.
+    func rateUs() {
+        AppAnalytics.tap("btn_rate_us")
+        if let url = AppConfig.writeReviewURL {
+            AdsManager.shared.suppressAppOpenBriefly()
+            UIApplication.shared.open(url)
+            return
+        }
+        guard let scene = UIApplication.shared.connectedScenes
+            .first(where: { $0.activationState == .foregroundActive }) as? UIWindowScene else { return }
+        prefs.reviewRequested = true
+        AppAnalytics.ratePromptRequested()
+        SKStoreReviewController.requestReview(in: scene)
+        // The prompt may be throttled by the OS; acknowledge the tap either way.
+        RecordingController.shared.notice = L("ios_rate_thanks")
+    }
+
     func maybeRequestReview() {
         guard !prefs.reviewRequested,
               prefs.totalRecordings >= 5,

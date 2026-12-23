@@ -184,9 +184,14 @@ add(oid("group", "#Frameworks"), "{isa = PBXGroup; children = (" +
     "".join(f"{oid('sysfw', f)}, " for f in sysfw) + "); name = Frameworks; sourceTree = \"<group>\"; }")
 
 # ---------------------------------------------------------------- packages
+# Google Mobile Ads is pinned to the exact release the app was certified with.
+EXACT_PACKAGES = {"swift-package-manager-google-mobile-ads"}
 for name, (url, ver, prods) in packages.items():
-    add(oid("pkg", name), f"{{isa = XCRemoteSwiftPackageReference; repositoryURL = {q(url)}; "
-                          f"requirement = {{kind = upToNextMajorVersion; minimumVersion = {q(ver)}; }}; }}")
+    if name in EXACT_PACKAGES:
+        req = f"requirement = {{kind = exactVersion; version = {q(ver)}; }}"
+    else:
+        req = f"requirement = {{kind = upToNextMajorVersion; minimumVersion = {q(ver)}; }}"
+    add(oid("pkg", name), f"{{isa = XCRemoteSwiftPackageReference; repositoryURL = {q(url)}; {req}; }}")
 for t, spec in targets.items():
     for p in spec["packages"]:
         add(oid("pkgdep", t, p), f"{{isa = XCSwiftPackageProductDependency; package = {oid('pkg', product_pkg[p])}; "
