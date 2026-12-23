@@ -70,7 +70,7 @@ struct TextStyleEditor<Target: TextStyleTarget>: View {
     private var keyboard: some View {
         HStack {
             TextField("", text: $draft, prompt: Text(L("your_text"))
-                .foregroundStyle(fillIsDark ? Color.white.opacity(0.55) : Color.black.opacity(0.35)),
+                .foregroundColor(fillIsDark ? Color.white.opacity(0.55) : Color.black.opacity(0.35)),
                        axis: .vertical)
                 .lineLimit(1...3)
                 .padding(8)
