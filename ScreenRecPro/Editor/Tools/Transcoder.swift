@@ -55,12 +55,19 @@ enum Transcoder {
             throw Exporter.Failure.failed("no video")
         }
         let duration = try await asset.load(.duration)
+        guard duration.seconds.isFinite, duration.seconds > 0 else {
+            throw Exporter.Failure.failed("duration")
+        }
         let natural = try await vTrack.load(.naturalSize)
         let transform = try await vTrack.load(.preferredTransform)
         let srcRate = try await vTrack.load(.estimatedDataRate)
-        let fps = try await vTrack.load(.nominalFrameRate)
+        let rawFps = try await vTrack.load(.nominalFrameRate)
+        let fps = rawFps.isFinite && rawFps > 0 ? rawFps : 30
         let upright = CGRect(origin: .zero, size: natural).applying(transform).size
         let uprightSize = CGSize(width: abs(upright.width), height: abs(upright.height))
+        guard uprightSize.width >= 2, uprightSize.height >= 2 else {
+            throw Exporter.Failure.failed("size")
+        }
         let outSize = outputSize(source: uprightSize, shortEdge: shortEdge)
         let bitrate = videoBitrate(for: outSize, quality: quality, sourceBitrate: srcRate)
 
@@ -134,19 +141,44 @@ enum Transcoder {
                              onTime: ((Double) -> Void)?) async {
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             let queue = DispatchQueue(label: "transcode.\(input.mediaType.rawValue)")
+            let gate = ResumeGate()
             input.requestMediaDataWhenReady(on: queue) {
                 while input.isReadyForMoreMediaData {
+                    if gate.isDone { return }
                     if let sample = output.copyNextSampleBuffer() {
-                        if !input.append(sample) { input.markAsFinished(); cont.resume(); return }
-                        onTime?(CMSampleBufferGetPresentationTimeStamp(sample).seconds)
+                        if !input.append(sample) {
+                            input.markAsFinished()
+                            gate.resume(cont)
+                            return
+                        }
+                        let seconds = CMSampleBufferGetPresentationTimeStamp(sample).seconds
+                        if seconds.isFinite { onTime?(seconds) }
                     } else {
                         input.markAsFinished()
-                        cont.resume()
+                        gate.resume(cont)
                         return
                     }
                 }
             }
         }
+    }
+}
+
+/// `requestMediaDataWhenReady` can fire again after the pump finishes.
+/// Resuming a checked continuation twice crashes the app.
+private final class ResumeGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var done = false
+    var isDone: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return done
+    }
+    func resume(_ cont: CheckedContinuation<Void, Never>) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !done else { return }
+        done = true
+        cont.resume()
     }
 }
 

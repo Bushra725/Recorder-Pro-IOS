@@ -24,7 +24,8 @@ enum Exporter {
     static func trim(_ url: URL, startMs: Int64, endMs: Int64,
                      progress: @escaping (Double) -> Void) async throws -> URL {
         let asset = AVURLAsset(url: url)
-        let out = MediaLibrary.tempURL(ext: "mp4")
+        let ext = url.pathExtension.lowercased() == "mov" ? "mov" : "mp4"
+        let out = MediaLibrary.tempURL(ext: ext)
         let range = CMTimeRange(start: CMTime(value: startMs, timescale: 1000),
                                 end: CMTime(value: endMs, timescale: 1000))
         do {
@@ -32,8 +33,10 @@ enum Exporter {
                           preset: AVAssetExportPresetPassthrough, to: out, timeRange: range, progress: progress)
         } catch {
             try? FileManager.default.removeItem(at: out)
+            let fallback = MediaLibrary.tempURL(ext: "mp4")
             try await run(asset: asset, videoComposition: nil, audioMix: nil,
-                          preset: AVAssetExportPresetHighestQuality, to: out, timeRange: range, progress: progress)
+                          preset: AVAssetExportPresetHighestQuality, to: fallback, timeRange: range, progress: progress)
+            return fallback
         }
         return out
     }
@@ -41,29 +44,52 @@ enum Exporter {
     static func run(asset: AVAsset, videoComposition: AVVideoComposition?, audioMix: AVAudioMix?,
                     preset: String, to out: URL, timeRange: CMTimeRange?,
                     progress: @escaping (Double) -> Void) async throws {
-        guard let session = AVAssetExportSession(asset: asset, presetName: preset) else {
+        let compatible = AVAssetExportSession.exportPresets(compatibleWith: asset)
+        let chosen = compatible.contains(preset) ? preset
+            : (compatible.contains(AVAssetExportPresetHighestQuality) ? AVAssetExportPresetHighestQuality : preset)
+        guard let session = AVAssetExportSession(asset: asset, presetName: chosen) else {
             throw Failure.failed("session")
         }
         try? FileManager.default.removeItem(at: out)
         session.outputURL = out
-        session.outputFileType = .mp4
-        session.shouldOptimizeForNetworkUse = true
-        session.videoComposition = videoComposition
+        let preferred: AVFileType = out.pathExtension.lowercased() == "mov" ? .mov : .mp4
+        if session.supportedFileTypes.contains(preferred) {
+            session.outputFileType = preferred
+        } else if let first = session.supportedFileTypes.first {
+            session.outputFileType = first
+        } else {
+            throw Failure.failed("filetype")
+        }
+        session.shouldOptimizeForNetworkUse = chosen != AVAssetExportPresetPassthrough
+        if let videoComposition {
+            let size = videoComposition.renderSize
+            guard size.width >= 16, size.height >= 16,
+                  size.width.isFinite, size.height.isFinite else {
+                throw Failure.failed("render_size")
+            }
+            session.videoComposition = videoComposition
+        }
         session.audioMix = audioMix
         session.audioTimePitchAlgorithm = .spectral
         if let timeRange { session.timeRange = timeRange }
 
+        let box = ExportSessionBox(session)
         let poll = Task {
             while !Task.isCancelled {
-                progress(Double(session.progress))
+                let value = Double(box.session.progress)
+                progress(value.isFinite ? min(1, max(0, value)) : 0)
                 try? await Task.sleep(nanoseconds: 150_000_000)
             }
         }
-        await session.export()
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            box.session.exportAsynchronously {
+                cont.resume()
+            }
+        }
         poll.cancel()
         progress(1)
-        guard session.status == .completed else {
-            throw Failure.failed(session.error?.localizedDescription)
+        guard box.session.status == .completed else {
+            throw Failure.failed(box.session.error?.localizedDescription)
         }
     }
 
@@ -82,10 +108,19 @@ enum Exporter {
 
         let needsRender = region != nil || rotation != 0 || watermark != nil
         if !needsRender && audioTracks <= 1 {
-            let out = MediaLibrary.tempURL(ext: "mp4")
-            try await run(asset: asset, videoComposition: nil, audioMix: nil,
-                          preset: AVAssetExportPresetPassthrough, to: out, timeRange: nil, progress: { _ in })
-            return out
+            let ext = url.pathExtension.lowercased() == "mov" ? "mov" : "mp4"
+            let out = MediaLibrary.tempURL(ext: ext)
+            do {
+                try await run(asset: asset, videoComposition: nil, audioMix: nil,
+                              preset: AVAssetExportPresetPassthrough, to: out, timeRange: nil, progress: { _ in })
+                return out
+            } catch {
+                try? FileManager.default.removeItem(at: out)
+                let remux = MediaLibrary.tempURL(ext: "mp4")
+                try await run(asset: asset, videoComposition: nil, audioMix: nil,
+                              preset: AVAssetExportPresetHighestQuality, to: remux, timeRange: nil, progress: { _ in })
+                return remux
+            }
         }
         if !needsRender {
             // Two audio tracks (app + mic): an export session mixes them into one.
@@ -127,4 +162,10 @@ enum Exporter {
                       preset: AVAssetExportPresetHighestQuality, to: out, timeRange: nil, progress: { _ in })
         return out
     }
+}
+
+/// Keeps the export session alive for the completion-handler callback.
+private final class ExportSessionBox: @unchecked Sendable {
+    let session: AVAssetExportSession
+    init(_ session: AVAssetExportSession) { self.session = session }
 }

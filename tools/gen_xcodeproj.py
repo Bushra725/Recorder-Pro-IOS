@@ -58,7 +58,10 @@ targets = {
         "resources": ["ScreenRecBroadcast/PrivacyInfo.xcprivacy", "VG:Localizable.strings"],
         "packages": [], "bundle": "com.ol.mob.screen.recorder.app.broadcast",
         "plist": "ScreenRecBroadcast/Info.plist", "ent": "ScreenRecBroadcast/ScreenRecBroadcast.entitlements",
-        "deploy": "16.0", "system": ["ReplayKit.framework"],
+        "deploy": "16.0", "system": ["ReplayKit.framework", "AVFoundation.framework",
+                                    "CoreMedia.framework", "CoreVideo.framework",
+                                    "CoreImage.framework", "CoreMotion.framework",
+                                    "UIKit.framework", "VideoToolbox.framework"],
     },
     "ScreenRecLiveActivity": {
         "type": "com.apple.product-type.app-extension", "product": "ScreenRecLiveActivity.appex",

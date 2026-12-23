@@ -81,7 +81,9 @@ enum ProjectBuilder {
             guard let srcVideo = try await asset.loadTracks(withMediaType: .video).first else { continue }
             let assetDuration = try await asset.load(.duration)
             let transform = try await srcVideo.load(.preferredTransform)
-            fps = max(fps, min(60, (try? await srcVideo.load(.nominalFrameRate)) ?? 30))
+            let rawFps = (try? await srcVideo.load(.nominalFrameRate)) ?? 30
+            let safeFps = rawFps.isFinite && rawFps > 0 ? rawFps : 30
+            fps = max(fps, min(60, safeFps))
 
             var srcRange = clip.reversed
                 ? CMTimeRange(start: .zero, duration: ms(clip.sourceDurationMs))
@@ -158,8 +160,9 @@ enum ProjectBuilder {
 
         let vc = AVMutableVideoComposition()
         vc.customVideoCompositorClass = StudioCompositor.self
-        vc.renderSize = renderSize
-        vc.frameDuration = CMTime(value: 1, timescale: CMTimeScale(max(24, min(60, fps.rounded()))))
+        vc.renderSize = CGSize(width: max(16, renderSize.width), height: max(16, renderSize.height))
+        let timescale = CMTimeScale(max(24, min(60, fps.isFinite ? fps.rounded() : 30)))
+        vc.frameDuration = CMTime(value: 1, timescale: max(24, timescale))
         vc.instructions = instructions
 
         var mix: AVMutableAudioMix?
@@ -196,9 +199,15 @@ enum BlankVideo {
         if let cached { return cached }
         let url = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("blank_1s.mp4")
-        if !FileManager.default.fileExists(atPath: url.path) {
-            try await write(url)
+        if FileManager.default.fileExists(atPath: url.path) {
+            let existing = AVURLAsset(url: url)
+            if (try? await existing.loadTracks(withMediaType: .video).first) != nil {
+                cached = existing
+                return existing
+            }
+            try? FileManager.default.removeItem(at: url)
         }
+        try await write(url)
         let a = AVURLAsset(url: url)
         cached = a
         return a
@@ -214,15 +223,16 @@ enum BlankVideo {
             kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
             kCVPixelBufferWidthKey as String: 64, kCVPixelBufferHeightKey as String: 64
         ])
+        guard writer.canAdd(input) else { throw ProjectError.unreadable }
         writer.add(input)
-        writer.startWriting()
+        guard writer.startWriting() else { throw ProjectError.unreadable }
         writer.startSession(atSourceTime: .zero)
         for i in 0...30 {
             while !input.isReadyForMoreMediaData { try await Task.sleep(nanoseconds: 2_000_000) }
-            guard let pool = adaptor.pixelBufferPool else { break }
+            guard let pool = adaptor.pixelBufferPool else { throw ProjectError.unreadable }
             var pb: CVPixelBuffer?
             CVPixelBufferPoolCreatePixelBuffer(nil, pool, &pb)
-            guard let pb else { break }
+            guard let pb else { throw ProjectError.unreadable }
             CVPixelBufferLockBaseAddress(pb, [])
             if let base = CVPixelBufferGetBaseAddress(pb) {
                 memset(base, 0, CVPixelBufferGetDataSize(pb))
@@ -232,5 +242,6 @@ enum BlankVideo {
         }
         input.markAsFinished()
         await writer.finishWriting()
+        guard writer.status == .completed else { throw ProjectError.unreadable }
     }
 }

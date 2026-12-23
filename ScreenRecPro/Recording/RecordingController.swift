@@ -25,6 +25,7 @@ final class RecordingController: ObservableObject {
     private let events = DarwinObserver()
     private var ticker: Timer?
     private var picker: RPSystemBroadcastPickerView?
+    private var startToken = 0
 
     private init() {
         events.observe(.started) { [weak self] in self?.onStarted() }
@@ -47,17 +48,32 @@ final class RecordingController: ObservableObject {
         AppAnalytics.recordRequested(source: source, captureMode: "broadcast")
         Prefs.shared.publishCaptureSettings(limitSeconds: limitSeconds, region: region)
         AdsManager.shared.suppressAppOpenBriefly(60)
+        if RPScreenRecorder.shared().isRecording {
+            // A previous session is still marked live. Starting another one is
+            // exactly what ReplayKit rejects as an invalid broadcast session.
+            sync()
+            if status != .idle { return }
+            resetAbandonedCapture()
+        }
         releaseHostAudio()
         AppGroup.defaults.set("requested", forKey: SharedKeys.extensionStage)
         deathChecked = false
-        presentBroadcastPicker()
-        armPickerTimeout()
+        startToken &+= 1
+        let token = startToken
+        // Give the parked audio session a beat to settle before ReplayKit
+        // starts the broadcast; opening the sheet in the same turn as
+        // setActive(false) still races the session teardown on some devices.
+        onMain(after: 0.2) { [weak self] in
+            guard let self, self.startToken == token, self.status == .idle else { return }
+            self.presentBroadcastPicker()
+            self.armPickerTimeout()
+        }
     }
 
     /// ReplayKit refuses to start a broadcast ("Attempted to start an invalid
     /// broadcast session") while the host app holds a record-capable or active
     /// audio session — e.g. `.playAndRecord` left behind by the facecam
-    /// recorder, or the UI-sound engine activating the session at that moment.
+    /// recorder, `.playback` from the editor, or the UI-sound engine.
     /// Park the app's audio before the system sheet opens, and keep it parked
     /// while the capture runs.
     private func releaseHostAudio() {
@@ -65,6 +81,23 @@ final class RecordingController: ObservableObject {
         let session = AVAudioSession.sharedInstance()
         try? session.setCategory(.ambient, mode: .default, options: [.mixWithOthers])
         try? session.setActive(false, options: [.notifyOthersOnDeactivation])
+    }
+
+    /// Clears leftover App Group state from a capture that never started or
+    /// that ReplayKit aborted, so the next Record tap is a clean session.
+    private func resetAbandonedCapture() {
+        discardPicker()
+        pendingRequestID = 0
+        let d = AppGroup.defaults
+        d.set(LiveStatus.idle.rawValue, forKey: SharedKeys.liveStatus)
+        d.set(0.0, forKey: SharedKeys.liveStartedAt)
+        d.set(0.0, forKey: SharedKeys.livePausedAt)
+        d.set(0.0, forKey: SharedKeys.liveHeartbeat)
+        if d.string(forKey: SharedKeys.extensionStage) != "finished" {
+            d.set("finished", forKey: SharedKeys.extensionStage)
+        }
+        status = .idle
+        SoundFx.resumeAudio()
     }
 
     /// The extension leaves a stage marker in the App Group while it runs; if a
@@ -101,6 +134,9 @@ final class RecordingController: ObservableObject {
         onMain(after: 45) { [weak self] in
             guard let self, self.pendingRequestID == id, self.status == .idle, self.picker != nil else { return }
             self.pendingRequestID = 0
+            self.discardPicker()
+            self.resetAbandonedCapture()
+            if !Prefs.shared.hideToasts { self.notice = L("toast_nothing_captured") }
             if self.pendingIsScreenshot {
                 AppAnalytics.featureComplete(AppAnalytics.Feature.screenshot, status: "cancelled",
                                              errorReason: "broadcast_picker_dismissed")
@@ -121,12 +157,14 @@ final class RecordingController: ObservableObject {
         // triggering its button twice, makes ReplayKit fail the next session
         // with "Attempted to start an invalid broadcast session".
         discardPicker()
-        let p = RPSystemBroadcastPickerView(frame: CGRect(x: -100, y: -100, width: 44, height: 44))
+        // Keep the picker on-screen. An off-screen view can present the sheet
+        // and still leave ReplayKit with a session it later rejects.
+        let p = RPSystemBroadcastPickerView(frame: CGRect(x: 0, y: 0, width: 44, height: 44))
         p.preferredExtension = AppConfig.broadcastExtensionID
         // The mic switch lives on the system sheet; the user's audio choice decides
         // whether the extension keeps those samples.
         p.showsMicrophoneButton = true
-        p.alpha = 0.011
+        p.alpha = 0.02
         window.addSubview(p)
         picker = p
         p.layoutIfNeeded()
@@ -231,6 +269,12 @@ final class RecordingController: ObservableObject {
             // is picked up by the post-processor (auto repair).
             s = .idle
             AppGroup.defaults.set(LiveStatus.idle.rawValue, forKey: SharedKeys.liveStatus)
+        }
+        if s == .idle, pendingRequestID != 0, picker != nil, !LiveClock.isExtensionAlive,
+           AppGroup.defaults.string(forKey: SharedKeys.extensionStage) == "requested" {
+            // Returned from the system sheet with no capture. Drop the hidden
+            // picker so the next Record tap is a fresh ReplayKit session.
+            discardPicker()
         }
         let was = status
         status = s

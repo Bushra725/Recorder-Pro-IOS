@@ -37,12 +37,12 @@ final class StudioCompositor: NSObject, AVVideoCompositing {
     private var cancelled = false
 
     var sourcePixelBufferAttributes: [String: Any]? {
-        [kCVPixelBufferPixelFormatTypeKey as String: [kCVPixelFormatType_32BGRA],
+        [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
          kCVPixelBufferMetalCompatibilityKey as String: true]
     }
 
     var requiredPixelBufferAttributesForRenderContext: [String: Any] {
-        [kCVPixelBufferPixelFormatTypeKey as String: [kCVPixelFormatType_32BGRA],
+        [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
          kCVPixelBufferMetalCompatibilityKey as String: true]
     }
 

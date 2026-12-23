@@ -24,6 +24,8 @@
 	     ReplayKit aborts with "Attempted to start an invalid broadcast session". -->
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Adds your voice to screen recordings when Microphone is on.</string>
+	<key>NSMotionUsageDescription</key>
+	<string>Lets shake-to-stop work while a recording is running.</string>
 	<key>NSExtension</key>
 	<dict>
 		<key>NSExtensionPointIdentifier</key>

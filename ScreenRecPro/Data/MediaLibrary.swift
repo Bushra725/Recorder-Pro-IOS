@@ -60,8 +60,9 @@ final class MediaLibrary: ObservableObject {
         return url
     }
 
-    nonisolated static func newVideoURL(prefix: String = "ScreenRecPro") -> URL {
-        videosDir.appendingPathComponent("\(prefix)_\(SharedFormat.stamp()).mp4").uniqued()
+    nonisolated static func newVideoURL(prefix: String = "ScreenRecPro", ext: String = "mp4") -> URL {
+        let safe = ["mov", "mp4", "m4v"].contains(ext.lowercased()) ? ext.lowercased() : "mp4"
+        return videosDir.appendingPathComponent("\(prefix)_\(SharedFormat.stamp()).\(safe)").uniqued()
     }
 
     nonisolated static func newPhotoURL(ext: String = "png", prefix: String = "Screenshot") -> URL {
@@ -138,7 +139,7 @@ final class MediaLibrary: ObservableObject {
     /// Moves (or copies) a finished video into the library and, if enabled, Photos.
     @discardableResult
     func addVideo(from src: URL, move: Bool = true, prefix: String = "ScreenRecPro") async -> URL? {
-        let dst = Self.newVideoURL(prefix: prefix)
+        let dst = Self.newVideoURL(prefix: prefix, ext: src.pathExtension)
         do {
             if move { try FileManager.default.moveItem(at: src, to: dst) }
             else { try FileManager.default.copyItem(at: src, to: dst) }

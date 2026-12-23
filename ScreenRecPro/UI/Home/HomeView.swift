@@ -616,8 +616,9 @@ struct WorkingOverlay: View {
             Color.black.opacity(0.35).ignoresSafeArea()
             VStack(spacing: 14) {
                 if let progress {
-                    ProgressView(value: progress).frame(width: 180)
-                    Text("\(Int(progress * 100))%").font(.headline.monospacedDigit())
+                    ProgressView(value: progress.isFinite ? min(1, max(0, progress)) : 0).frame(width: 180)
+                    Text("\(Int(((progress.isFinite ? min(1, max(0, progress)) : 0) * 100).rounded()))%")
+                        .font(.headline.monospacedDigit())
                 } else {
                     ProgressView().scaleEffect(1.3)
                 }

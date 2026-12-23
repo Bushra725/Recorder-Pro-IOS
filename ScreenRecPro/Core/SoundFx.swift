@@ -102,8 +102,9 @@ enum SoundFx {
     /// Stop the engine and keep it stopped: called before a broadcast starts.
     /// UI sounds would be recorded, and the engine activating the app's audio
     /// session while ReplayKit is setting up can invalidate the broadcast.
+    /// Runs synchronously so the session is idle before the system sheet opens.
     static func suspendAudio() {
-        queue.async {
+        queue.sync {
             suspended = true
             if engine.isRunning { player.stop(); engine.stop() }
         }

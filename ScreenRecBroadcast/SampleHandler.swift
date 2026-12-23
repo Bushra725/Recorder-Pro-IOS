@@ -16,6 +16,7 @@ import UIKit
 ///   * "auto repair": fragmented .mov so a killed extension still leaves a playable file
 ///
 /// Runs with a 50 MB memory ceiling, so nothing here buffers frames.
+@objc(SampleHandler)
 final class SampleHandler: RPBroadcastSampleHandler {
 
     // MARK: settings snapshot (read once at start)
@@ -32,6 +33,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
 
     // MARK: writer state — only touched on `queue`
     private let queue = DispatchQueue(label: "screenrec.broadcast.writer")
+    private let queueKey = DispatchSpecificKey<UInt8>()
     private var writer: AVAssetWriter?
     private var videoInput: AVAssetWriterInput?
     private var adaptor: AVAssetWriterInputPixelBufferAdaptor?
@@ -62,6 +64,11 @@ final class SampleHandler: RPBroadcastSampleHandler {
     private let motion = CMMotionManager()
     private var lastShakeAt: Date?
     private lazy var ciContext = CIContext(options: [.cacheIntermediates: false])
+
+    override init() {
+        super.init()
+        queue.setSpecific(key: queueKey, value: 1)
+    }
 
     /// Elapsed ms from App Group clocks (avoid importing ActivityKit LiveClock here).
     private func elapsedMs() -> Int {
@@ -206,20 +213,29 @@ final class SampleHandler: RPBroadcastSampleHandler {
     override func processSampleBuffer(_ sampleBuffer: CMSampleBuffer,
                                       with sampleBufferType: RPSampleBufferType) {
         guard CMSampleBufferDataIsReady(sampleBuffer) else { return }
-        queue.sync {
-            guard !finalized, Date() >= skipUntil else { return }
+        // ReplayKit requires the sample to be handled before this callback
+        // returns, so the writer queue stays synchronous. If we are already on
+        // that queue, a nested sync would deadlock and ReplayKit would abort
+        // with "Attempted to start an invalid broadcast session".
+        let work = {
+            guard !self.finalized, Date() >= self.skipUntil else { return }
             switch sampleBufferType {
-            case .video: handleVideo(sampleBuffer)
+            case .video: self.handleVideo(sampleBuffer)
             case .audioApp:
-                if audioSource == "INTERNAL" || audioSource == "MIC_AND_INTERNAL" {
-                    handleAudio(sampleBuffer, input: appAudioInput)
+                if self.audioSource == "INTERNAL" || self.audioSource == "MIC_AND_INTERNAL" {
+                    self.handleAudio(sampleBuffer, input: self.appAudioInput)
                 }
             case .audioMic:
-                if audioSource == "MIC" || audioSource == "MIC_AND_INTERNAL" {
-                    handleAudio(sampleBuffer, input: micAudioInput)
+                if self.audioSource == "MIC" || self.audioSource == "MIC_AND_INTERNAL" {
+                    self.handleAudio(sampleBuffer, input: self.micAudioInput)
                 }
             @unknown default: break
             }
+        }
+        if DispatchQueue.getSpecific(key: queueKey) != nil {
+            work()
+        } else {
+            queue.sync(execute: work)
         }
     }
 
