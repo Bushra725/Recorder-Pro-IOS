@@ -194,7 +194,7 @@ final class PhotoEditorModel: ObservableObject, TextStyleTarget {
         item.text = text
         item.startMs = 0
         item.endMs = .max
-        let frameH = max(1, image.size.height)
+        let frameH = max(1, (preview ?? source)?.size.height ?? 1080)
         let minSize = TextItem.size(forPoints: 24, frameHeight: frameH)
         if template == nil {
             item.colorARGB = 0xFF000000

@@ -208,10 +208,10 @@ final class AdsManager: NSObject, ObservableObject {
     }
 
     private static func network(_ ad: FullScreenPresentingAd) -> String? {
-        if let a = ad as? InterstitialAd { return a.responseInfo.loadedAdNetworkResponseInfo?.adNetworkClassName }
-        if let a = ad as? RewardedAd { return a.responseInfo.loadedAdNetworkResponseInfo?.adNetworkClassName }
-        if let a = ad as? RewardedInterstitialAd { return a.responseInfo.loadedAdNetworkResponseInfo?.adNetworkClassName }
-        if let a = ad as? AppOpenAd { return a.responseInfo.loadedAdNetworkResponseInfo?.adNetworkClassName }
+        if let a = ad as? InterstitialAd { return a.responseInfo?.loadedAdNetworkResponseInfo?.adNetworkClassName }
+        if let a = ad as? RewardedAd { return a.responseInfo?.loadedAdNetworkResponseInfo?.adNetworkClassName }
+        if let a = ad as? RewardedInterstitialAd { return a.responseInfo?.loadedAdNetworkResponseInfo?.adNetworkClassName }
+        if let a = ad as? AppOpenAd { return a.responseInfo?.loadedAdNetworkResponseInfo?.adNetworkClassName }
         return nil
     }
 
@@ -238,7 +238,7 @@ final class AdsManager: NSObject, ObservableObject {
                     return
                 }
                 self.clearRetry("int_\(unit)")
-                let network = ad.responseInfo.loadedAdNetworkResponseInfo?.adNetworkClassName
+                let network = ad.responseInfo?.loadedAdNetworkResponseInfo?.adNetworkClassName
                 AppAnalytics.ad(status: "loaded", format: "interstitial", placement: "back_to_home",
                                 unitId: unit, network: network, elapsedMs: ms)
                 ad.fullScreenContentDelegate = self
@@ -267,7 +267,7 @@ final class AdsManager: NSObject, ObservableObject {
                     return
                 }
                 self.clearRetry("rewarded")
-                let network = ad.responseInfo.loadedAdNetworkResponseInfo?.adNetworkClassName
+                let network = ad.responseInfo?.loadedAdNetworkResponseInfo?.adNetworkClassName
                 AppAnalytics.ad(status: "loaded", format: "rewarded", placement: "paywall_reward_button",
                                 unitId: AdConfig.rewarded, network: network, elapsedMs: ms)
                 ad.fullScreenContentDelegate = self
@@ -297,7 +297,7 @@ final class AdsManager: NSObject, ObservableObject {
                     return
                 }
                 self.clearRetry("rewarded_int")
-                let network = ad.responseInfo.loadedAdNetworkResponseInfo?.adNetworkClassName
+                let network = ad.responseInfo?.loadedAdNetworkResponseInfo?.adNetworkClassName
                 AppAnalytics.ad(status: "loaded", format: "rewarded_interstitial", placement: "paywall_reward_button",
                                 unitId: AdConfig.rewardedInterstitial, network: network, elapsedMs: ms)
                 ad.fullScreenContentDelegate = self
@@ -329,7 +329,7 @@ final class AdsManager: NSObject, ObservableObject {
                     return
                 }
                 self.clearRetry("app_open")
-                let network = ad.responseInfo.loadedAdNetworkResponseInfo?.adNetworkClassName
+                let network = ad.responseInfo?.loadedAdNetworkResponseInfo?.adNetworkClassName
                 AppAnalytics.ad(status: "loaded", format: "app_open", placement: "app_launch",
                                 unitId: AdConfig.appOpen, network: network, elapsedMs: ms)
                 ad.fullScreenContentDelegate = self
@@ -579,7 +579,7 @@ final class AdsManager: NSObject, ObservableObject {
             activeAdFormat = "rewarded"
             activeAdPlacement = placement
             activeAdUnit = AdConfig.rewarded
-            activeAdNetwork = ad.responseInfo.loadedAdNetworkResponseInfo?.adNetworkClassName
+            activeAdNetwork = ad.responseInfo?.loadedAdNetworkResponseInfo?.adNetworkClassName
             AdjustTracker.impression(format: "rewarded", unitId: AdConfig.rewarded)
             AppAnalytics.ad(status: "shown", format: "rewarded", placement: placement, unitId: AdConfig.rewarded, network: activeAdNetwork)
             ad.present(from: vc) { [weak self] in
@@ -593,7 +593,7 @@ final class AdsManager: NSObject, ObservableObject {
             activeAdFormat = "rewarded_interstitial"
             activeAdPlacement = placement
             activeAdUnit = AdConfig.rewardedInterstitial
-            activeAdNetwork = ad.responseInfo.loadedAdNetworkResponseInfo?.adNetworkClassName
+            activeAdNetwork = ad.responseInfo?.loadedAdNetworkResponseInfo?.adNetworkClassName
             AdjustTracker.impression(format: "rewarded_interstitial", unitId: AdConfig.rewardedInterstitial)
             AppAnalytics.ad(status: "shown", format: "rewarded_interstitial", placement: placement,
                             unitId: AdConfig.rewardedInterstitial, network: activeAdNetwork)
