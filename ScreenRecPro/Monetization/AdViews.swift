@@ -52,7 +52,7 @@ private struct BannerContainer: UIViewRepresentable {
                 value: value,
                 format: "banner",
                 unitId: unitID,
-                network: banner?.responseInfo?.loadedAdNetworkResponseInfo?.adNetworkClassName
+                network: loadedAdNetworkName(banner.flatMap { $0.responseInfo })
             )
         }
         context.coordinator.request()
@@ -114,7 +114,7 @@ private struct BannerContainer: UIViewRepresentable {
             attempts = 0
             loaded.wrappedValue = true
             let ms = Int(Date().timeIntervalSince(requestedAt) * 1000)
-            let network = bannerView.responseInfo?.loadedAdNetworkResponseInfo?.adNetworkClassName
+            let network = loadedAdNetworkName(bannerView.responseInfo)
             AppAnalytics.ad(status: "loaded", format: "banner", placement: placement, unitId: unitID,
                             network: network, elapsedMs: ms)
             AppAnalytics.ad(status: "shown", format: "banner", placement: placement, unitId: unitID, network: network)
@@ -130,12 +130,12 @@ private struct BannerContainer: UIViewRepresentable {
 
         func bannerViewDidRecordImpression(_ bannerView: BannerView) {
             AppAnalytics.ad(status: "impression", format: "banner", placement: placement, unitId: unitID,
-                            network: bannerView.responseInfo?.loadedAdNetworkResponseInfo?.adNetworkClassName)
+                            network: loadedAdNetworkName(bannerView.responseInfo))
         }
 
         func bannerViewDidRecordClick(_ bannerView: BannerView) {
             AppAnalytics.ad(status: "clicked", format: "banner", placement: placement, unitId: unitID,
-                            network: bannerView.responseInfo?.loadedAdNetworkResponseInfo?.adNetworkClassName)
+                            network: loadedAdNetworkName(bannerView.responseInfo))
         }
     }
 }
@@ -227,7 +227,7 @@ final class NativeLoader: NSObject, NativeAdLoaderDelegate, NativeAdDelegate {
     func adLoader(_ adLoader: AdLoader, didReceive nativeAd: NativeAd) {
         attempts = 0
         let ms = Int(Date().timeIntervalSince(requestedAt) * 1000)
-        let network = nativeAd.responseInfo?.loadedAdNetworkResponseInfo?.adNetworkClassName
+        let network = loadedAdNetworkName(nativeAd.responseInfo)
         AppAnalytics.ad(status: "loaded", format: "native", placement: Self.placement, unitId: AdConfig.native,
                         network: network, elapsedMs: ms)
         AppAnalytics.ad(status: "shown", format: "native", placement: Self.placement, unitId: AdConfig.native, network: network)
@@ -261,12 +261,12 @@ final class NativeLoader: NSObject, NativeAdLoaderDelegate, NativeAdDelegate {
 
     func nativeAdDidRecordImpression(_ nativeAd: NativeAd) {
         AppAnalytics.ad(status: "impression", format: "native", placement: Self.placement, unitId: AdConfig.native,
-                        network: nativeAd.responseInfo?.loadedAdNetworkResponseInfo?.adNetworkClassName)
+                        network: loadedAdNetworkName(nativeAd.responseInfo))
     }
 
     func nativeAdDidRecordClick(_ nativeAd: NativeAd) {
         AppAnalytics.ad(status: "clicked", format: "native", placement: Self.placement, unitId: AdConfig.native,
-                        network: nativeAd.responseInfo?.loadedAdNetworkResponseInfo?.adNetworkClassName)
+                        network: loadedAdNetworkName(nativeAd.responseInfo))
     }
 }
 
