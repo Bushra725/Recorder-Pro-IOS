@@ -540,6 +540,7 @@ struct ShareSheet: UIViewControllerRepresentable {
 }
 
 enum Feedback {
+    @MainActor
     static func email() {
         let subject = L("feedback_subject").addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
         let body = "\n\n—\n\(L("app_name")) \(AppConfig.version), iOS \(UIDevice.current.systemVersion), \(UIDevice.current.model)"
