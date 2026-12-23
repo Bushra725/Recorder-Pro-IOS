@@ -67,7 +67,7 @@ struct StudioTimeline: View {
         let total = max(vm.totalMs, 1)
         let stepMs: Int64 = pxPerMs > 0.12 ? 1000 : pxPerMs > 0.04 ? 2000 : pxPerMs > 0.02 ? 5000 : 10000
         return ZStack(alignment: .topLeading) {
-            ForEach(Array(stride(from: Int64(0), through: total, by: stepMs)), id: \.self) { t in
+            ForEach(Array(stride(from: Int64(0), through: total, by: Int(stepMs))), id: \.self) { t in
                 Text(Format.duration(t))
                     .font(.system(size: 9).monospacedDigit())
                     .foregroundStyle(.white.opacity(0.5))
