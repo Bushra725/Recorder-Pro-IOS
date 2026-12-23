@@ -13,6 +13,8 @@ struct HomeView: View {
     @ObservedObject private var store = Store.shared
     @ObservedObject private var prefs = Prefs.shared
     @ObservedObject private var library = MediaLibrary.shared
+    @ObservedObject private var ads = AdsManager.shared
+    @ObservedObject private var rc = RemoteConfigManager.shared
 
     @State private var tab: Tab = .video
     @State private var showRecordSheet = false
@@ -104,6 +106,10 @@ struct HomeView: View {
         .onAppear {
             library.reload()
             if !prefs.firstRecordPromptShown && prefs.totalRecordings == 0 { showFirstPrompt = true }
+            _ = ads.debugInterstitialCooldownRemaining
+        }
+        .onChange(of: rc.revision) { _ in
+            _ = ads.debugInterstitialCooldownRemaining
         }
         .onChange(of: post.lastVideo == nil) { dismissed in
             // First recording saved and its result dialog closed → review panel.
@@ -277,40 +283,25 @@ struct HomeView: View {
             Text(L("app_name"))
                 .font(.system(size: 26, weight: .bold, design: .rounded))
                 .foregroundStyle(Brand.primary)
-            // Temporary tiny chips — cool-down timer, FCM token, FID (debug builds only).
+            // Temporary tiny chips — cool-down timer, FID, FCM (debug builds only).
             #if DEBUG
-            TimelineView(.periodic(from: .now, by: 1)) { _ in
-                // Live countdown of the Remote-Config interstitial cool-down; tap = reset.
-                debugChip(
-                    title: AdsManager.shared.debugInterstitialCooldownRemaining > 0
-                        ? "CD \(AdsManager.shared.debugInterstitialCooldownRemaining)s"
-                        : "CD✓"
-                ) {
-                    AdsManager.shared.debugResetInterstitialCooldown()
-                    rec.notice = "Interstitial cool-down reset (RC: \(Int(RemoteConfigManager.shared.interstitialCooldownSeconds))s)"
+            debugChip(
+                title: ads.interstitialCooldownRemaining > 0
+                    ? "CD \(ads.interstitialCooldownRemaining)s"
+                    : "CD✓"
+            ) {
+                let left = ads.debugInterstitialCooldownRemaining
+                if left > 0 {
+                    rec.notice = "Interstitial cool-down \(left)s (RC: \(Int(rc.interstitialCooldownSeconds))s)"
+                } else {
+                    ads.debugShowInterstitial()
                 }
-            }
-            debugChip(title: "PUSH") {
-                // Not asked yet → permission prompt. Otherwise: status toast, full
-                // report on the clipboard, and a local test notification in 5 s.
-                PushManager.shared.requestOrOpenSettings()
-                PushManager.shared.debugReport { line in
-                    rec.notice = line
-                    if line.contains("perm authorized") || line.contains("perm provisional") {
-                        PushManager.shared.debugLocalTest()
-                        onMain(after: 1.5) { rec.notice = "Local test notification in 5 s — put the app in background" }
-                    }
-                }
-            }
-            debugChip(title: "IAM") {
-                PushManager.shared.debugTriggerInAppMessage()
-                rec.notice = "IAM trigger \"iam_test\" fired — campaign must list this device (FID) as test device"
             }
             debugChip(title: "FID") {
                 PushManager.shared.fetchInstallationID { id in
                     guard let id, !id.isEmpty else { rec.notice = "FID not ready"; return }
                     UIPasteboard.general.string = id
-                    rec.notice = "FID copied: \(id.prefix(8))…"
+                    rec.notice = "FID copied: \(id)"
                 }
             }
             debugChip(title: "FCM") {
@@ -321,8 +312,7 @@ struct HomeView: View {
                     rec.notice = "FCM token not ready"
                 } else {
                     UIPasteboard.general.string = token
-                    let short = token.count > 12 ? String(token.prefix(8)) + "…" : token
-                    rec.notice = "FCM copied: \(short)"
+                    rec.notice = "FCM copied"
                 }
             }
             #endif

@@ -51,7 +51,7 @@ final class PostProcessor: ObservableObject {
         }
         if let newest {
             if !Prefs.shared.hideToasts { RecordingController.shared.notice = L("toast_screenshot_saved") }
-            if !Prefs.shared.hideResultPopup { lastScreenshot = newest }
+            lastScreenshot = newest
         }
     }
 

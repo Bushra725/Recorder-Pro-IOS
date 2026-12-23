@@ -81,8 +81,9 @@ final class SampleHandler: RPBroadcastSampleHandler {
     }
 
     override func broadcastStarted(withSetupInfo setupInfo: [String: NSObject]?) {
-        let d = AppGroup.defaults
+        // Mark progress before any other work so a crash here is visible to the app.
         stage("started")
+        let d = AppGroup.defaults
         targetShortEdge = d.object(forKey: SharedKeys.resolution) as? Int ?? 720
         fps = max(15, d.object(forKey: SharedKeys.fps) as? Int ?? 30)
         bitrate = max(1_000_000, d.object(forKey: SharedKeys.bitrate) as? Int ?? 8_000_000)

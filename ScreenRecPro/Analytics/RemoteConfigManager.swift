@@ -115,7 +115,17 @@ final class RemoteConfigManager: ObservableObject {
     var paywallSoftPrompt: Bool { rc[Key.paywallSoftPrompt].boolValue }
     var pushPromptDelaySeconds: TimeInterval { TimeInterval(max(0, int(Key.pushPromptDelaySeconds))) }
 
-    private func int(_ key: String) -> Int { rc[key].numberValue.intValue }
+    /// Firebase Console values are often stored as strings. `numberValue` on a
+    /// string parameter returns 0, which would silently ignore the live
+    /// `interstitial_cooldown_seconds` the console just published.
+    private func int(_ key: String) -> Int {
+        let value = rc[key]
+        let number = value.numberValue.intValue
+        let text = value.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        if number == 0, let parsed = Int(text) { return parsed }
+        if number == 0, let parsed = Double(text) { return Int(parsed) }
+        return number
+    }
 
     // MARK: - Fetch
 

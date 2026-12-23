@@ -45,6 +45,10 @@ final class RecordingController: ObservableObject {
         AppAnalytics.recordRequested(source: source, captureMode: "broadcast")
         Prefs.shared.publishCaptureSettings(limitSeconds: limitSeconds, region: region)
         AdsManager.shared.suppressAppOpenBriefly(60)
+        if RPScreenRecorder.shared().isRecording {
+            sync()
+            return
+        }
         releaseHostAudio()
         reportPreviousExtensionDeath()
         presentBroadcastPicker()
@@ -60,8 +64,14 @@ final class RecordingController: ObservableObject {
     private func releaseHostAudio() {
         SoundFx.suspendAudio()
         let session = AVAudioSession.sharedInstance()
+        // Leave a playAndRecord / record session behind and ReplayKit rejects
+        // the next broadcast. Park to ambient; only deactivate if the host
+        // currently owns a capture-capable session.
+        let capturing = session.category == .playAndRecord || session.category == .record
         try? session.setCategory(.ambient, mode: .default, options: [.mixWithOthers])
-        try? session.setActive(false, options: [.notifyOthersOnDeactivation])
+        if capturing {
+            try? session.setActive(false, options: [.notifyOthersOnDeactivation])
+        }
     }
 
     /// The extension leaves a stage marker in the App Group while it runs; if a
@@ -113,21 +123,35 @@ final class RecordingController: ObservableObject {
         // triggering its button twice, makes ReplayKit fail the next session
         // with "Attempted to start an invalid broadcast session".
         discardPicker()
-        let p = RPSystemBroadcastPickerView(frame: CGRect(x: -100, y: -100, width: 44, height: 44))
+        let p = RPSystemBroadcastPickerView(frame: CGRect(x: 0, y: 0, width: 44, height: 44))
         p.preferredExtension = AppConfig.broadcastExtensionID
         // The mic switch lives on the system sheet; the user's audio choice decides
         // whether the extension keeps those samples.
         p.showsMicrophoneButton = true
-        p.alpha = 0.011
+        p.alpha = 0.02
         window.addSubview(p)
         picker = p
+        p.layoutIfNeeded()
         // The picker exposes no API to open itself; tapping its button once is the
         // documented-by-practice way, used by every iOS screen recorder.
-        if let button = p.subviews.compactMap({ $0 as? UIButton }).first {
-            button.sendActions(for: .touchUpInside)
-        } else {
-            AppAnalytics.recordFailed(reason: "picker_button_missing")
+        // The UIButton is often nested, and tapping before the view is in the
+        // hierarchy makes ReplayKit reject the session.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.picker === p else { return }
+            if let button = Self.broadcastButton(in: p) {
+                button.sendActions(for: .touchUpInside)
+            } else {
+                AppAnalytics.recordFailed(reason: "picker_button_missing")
+            }
         }
+    }
+
+    private static func broadcastButton(in view: UIView) -> UIButton? {
+        if let button = view as? UIButton { return button }
+        for child in view.subviews {
+            if let button = broadcastButton(in: child) { return button }
+        }
+        return nil
     }
 
     /// Remove the hidden picker once a session started or ended — the next
@@ -186,11 +210,8 @@ final class RecordingController: ObservableObject {
             Task {
                 if let saved = await MediaLibrary.shared.addImage(image, prefix: "Screenshot") {
                     AppAnalytics.screenshotSaved(sizeKb: AppAnalytics.fileSizeKb(saved))
-                    if Prefs.shared.hideResultPopup {
-                        self.notice = L("screenshot_saved_title")
-                    } else {
-                        PostProcessor.shared.lastScreenshot = saved
-                    }
+                    if !Prefs.shared.hideToasts { self.notice = L("toast_screenshot_saved") }
+                    PostProcessor.shared.lastScreenshot = saved
                 } else {
                     self.notice = L("export_failed")
                     AppAnalytics.featureComplete(AppAnalytics.Feature.screenshot, status: "failed", errorReason: "library_add_failed")

@@ -28,6 +28,8 @@ final class AdsManager: NSObject, ObservableObject {
     @Published private(set) var rewardedLoading = false
     /// UMP says a "Privacy options" entry point must be offered (GDPR regions).
     @Published private(set) var privacyOptionsRequired = false
+    /// Seconds left on the Remote Config interstitial cool-down (0 = ready).
+    @Published private(set) var interstitialCooldownRemaining = 0
 
     private var interstitials: [InterstitialAd] = []
     private var rewarded: RewardedAd?
@@ -43,6 +45,7 @@ final class AdsManager: NSObject, ObservableObject {
     private var fullscreenShowing = false
     private var lastFullscreenAt = Date.distantPast
     private var lastInterstitialAt = Date.distantPast
+    private var interstitialCooldownTask: Task<Void, Never>?
     private var interstitialsThisSession = 0
     private let sessionStartedAt = Date()
     private var suppressUntil = Date.distantPast
@@ -449,28 +452,69 @@ final class AdsManager: NSObject, ObservableObject {
     /// timer, first-show delay after launch, per-session cap.
     private func interstitialGate() -> String? {
         guard rc.interstitialEnabled else { return "skipped_disabled" }
-        if Date().timeIntervalSince(lastInterstitialAt) < rc.interstitialCooldownSeconds { return "skipped_cooldown" }
+        refreshInterstitialCooldownRemaining()
+        if interstitialCooldownRemaining > 0 { return "skipped_cooldown" }
         if Date().timeIntervalSince(sessionStartedAt) < rc.interstitialFirstShowDelaySeconds { return "skipped_cooldown" }
         let cap = rc.interstitialMaxPerSession
         if cap > 0, interstitialsThisSession >= cap { return "skipped_session_cap" }
         return nil
     }
 
+    /// Interstitials ignore the app-open cool-down; their own Remote Config
+    /// timer is the only cadence gate after an ad finishes.
+    private func canShowInterstitial() -> Bool {
+        guard adsAllowed, !fullscreenShowing else { return false }
+        guard LiveClock.status == .idle || !LiveClock.isExtensionAlive else { return false }
+        return UIApplication.topViewController() != nil
+    }
+
+    private func refreshInterstitialCooldownRemaining() {
+        guard lastInterstitialAt != .distantPast else {
+            interstitialCooldownRemaining = 0
+            return
+        }
+        let left = rc.interstitialCooldownSeconds - Date().timeIntervalSince(lastInterstitialAt)
+        interstitialCooldownRemaining = max(0, Int(ceil(left)))
+    }
+
+    /// Cool-down starts when the interstitial actually finishes, using the
+    /// live `interstitial_cooldown_seconds` value from Remote Config.
+    private func beginInterstitialCooldown() {
+        lastInterstitialAt = Date()
+        refreshInterstitialCooldownRemaining()
+        interstitialCooldownTask?.cancel()
+        interstitialCooldownTask = Task { @MainActor [weak self] in
+            while let self, !Task.isCancelled {
+                self.refreshInterstitialCooldownRemaining()
+                if self.interstitialCooldownRemaining <= 0 {
+                    self.maybeShowOwedInterstitial()
+                    return
+                }
+                try? await Task.sleep(nanoseconds: 250_000_000)
+            }
+        }
+    }
+
     // MARK: - Temporary debug helpers (home top-bar chips)
 
     /// Seconds left on the interstitial cool-down (0 = ready).
     var debugInterstitialCooldownRemaining: Int {
-        let left = rc.interstitialCooldownSeconds - Date().timeIntervalSince(lastInterstitialAt)
-        return max(0, Int(left.rounded(.up)))
+        refreshInterstitialCooldownRemaining()
+        return interstitialCooldownRemaining
     }
 
-    /// Clears interstitial cool-down / session counters so the next leave can show an ad.
-    func debugResetInterstitialCooldown() {
-        lastInterstitialAt = Date.distantPast
-        lastFullscreenAt = Date.distantPast
-        interstitialsThisSession = 0
-        adOwed = true
-        preload()
+    /// Shows an interstitial now when the Remote Config cool-down has finished.
+    func debugShowInterstitial() {
+        refreshInterstitialCooldownRemaining()
+        guard interstitialCooldownRemaining == 0 else { return }
+        guard adsAllowed, rc.interstitialEnabled, canShowInterstitial(),
+              let ad = interstitials.first,
+              let vc = UIApplication.topViewController() else {
+            preload()
+            return
+        }
+        interstitials.removeFirst()
+        present(ad, format: "interstitial", placement: "debug_cooldown_chip", unit: ad.adUnitID, from: vc)
     }
 
     // MARK: - App open
@@ -533,7 +577,7 @@ final class AdsManager: NSObject, ObservableObject {
             AppAnalytics.ad(status: skipped, format: "interstitial", placement: "back_to_home")
             onDone(); return
         }
-        guard canShowFullscreen(), interstitialGate() == nil, !interstitials.isEmpty,
+        guard canShowInterstitial(), interstitialGate() == nil, !interstitials.isEmpty,
               let vc = UIApplication.topViewController() else {
             AppAnalytics.ad(status: "not_ready", format: "interstitial", placement: "back_to_home",
                             errorCode: interstitials.isEmpty ? "not_loaded" : "cooldown")
@@ -550,7 +594,7 @@ final class AdsManager: NSObject, ObservableObject {
 
     /// Shows an owed interstitial when the home screen reappears.
     func maybeShowOwedInterstitial() {
-        guard adOwed, adsAllowed, canShowFullscreen(), interstitialGate() == nil, !interstitials.isEmpty,
+        guard adOwed, adsAllowed, canShowInterstitial(), interstitialGate() == nil, !interstitials.isEmpty,
               let vc = UIApplication.topViewController() else { return }
         adOwed = false
         let ad = interstitials.removeFirst()
@@ -564,7 +608,6 @@ final class AdsManager: NSObject, ObservableObject {
         activeAdUnit = unit
         activeAdNetwork = Self.network(ad)
         if format == "interstitial" {
-            lastInterstitialAt = Date()
             interstitialsThisSession += 1
         }
         AdjustTracker.impression(format: format, unitId: unit)
@@ -679,6 +722,7 @@ final class AdsManager: NSObject, ObservableObject {
         } else if !activeAdFormat.isEmpty {
             AppAnalytics.ad(status: "dismissed", format: format, placement: activeAdPlacement,
                             unitId: activeAdUnit, network: activeAdNetwork, elapsedMs: elapsed)
+            if format == "interstitial" { beginInterstitialCooldown() }
         }
         activeAdFormat = ""
         activeAdPlacement = ""
