@@ -60,7 +60,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
     /// See SharedKeys.extensionDebugMode (0 full · 1 writer only · 2 no writer).
     private var debugMode = 0
     /// Shown in the Home diagnostics alert so a stale extension is obvious.
-    private let extensionBuild = "20261224d"
+    private let extensionBuild = "20261224e"
     private var orientationVotes: [Int: Int] = [:]
 
     // MARK: misc
@@ -495,6 +495,15 @@ final class SampleHandler: RPBroadcastSampleHandler {
             if w.canAdd(a) { w.add(a); micAudioInput = a }
         }
 
+        // The adaptor must exist before startWriting. Creating it afterwards
+        // raises: "Cannot create a new pixel buffer adaptor with an asset
+        // writer input that has already started writing".
+        stage("writer_adaptor")
+        let pixelAdaptor = AVAssetWriterInputPixelBufferAdaptor(
+            assetWriterInput: vIn,
+            sourcePixelBufferAttributes: nil
+        )
+
         stage("writer_start")
         guard w.startWriting(), w.status == .writing else {
             let err = w.error as NSError?
@@ -507,10 +516,9 @@ final class SampleHandler: RPBroadcastSampleHandler {
         }
         stage("writer_session")
         w.startSession(atSourceTime: firstPTS)
-        stage("writer_adaptor")
         writer = w
         videoInput = vIn
-        adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: vIn, sourcePixelBufferAttributes: nil)
+        adaptor = pixelAdaptor
         outputURL = url
         outputWidth = outW
         outputHeight = outH
