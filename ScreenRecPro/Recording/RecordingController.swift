@@ -111,13 +111,16 @@ final class RecordingController: ObservableObject {
         // "requested" = picker opened but never started (cancelled) — not a death.
         if let stage = d.string(forKey: SharedKeys.extensionStage),
            !stage.isEmpty, stage != "finished", stage != "requested" {
+            let detail = d.string(forKey: SharedKeys.extensionWriterError) ?? ""
+            let reported = detail.isEmpty ? stage : "\(stage) — \(detail)"
             AppAnalytics.appError(category: "recording_error", code: "EXT_DIED_AT_\(stage.uppercased())",
-                                  message: "broadcast extension ended at stage \(stage)",
+                                  message: "broadcast extension ended at stage \(reported)",
                                   feature: AppAnalytics.Feature.recording, trigger: "auto_on_launch", isFatal: true)
             #if DEBUG
-            lastExtensionDeathStage = stage
+            lastExtensionDeathStage = reported
             #endif
             d.set("finished", forKey: SharedKeys.extensionStage)
+            d.removeObject(forKey: SharedKeys.extensionWriterError)
         }
     }
 

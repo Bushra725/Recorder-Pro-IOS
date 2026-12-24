@@ -16,7 +16,13 @@ enum AppGroup {
     }
 
     static var container: URL {
-        FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: id)
+        if let group = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: id) {
+            return group
+        }
+        // A nil group URL means the App Group entitlement is missing. The
+        // extension can still write in its own Documents folder; falling back
+        // to tmp is less reliable inside a broadcast sandbox.
+        return FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory
     }
 
@@ -65,6 +71,8 @@ enum SharedKeys {
     static let pendingAnalytics = "pending_analytics_json"
     /// Extension progress marker: requested → started → observers → writer → frames → finished.
     static let extensionStage = "ext_stage"
+    /// Last AVAssetWriter / App Group error from the broadcast extension.
+    static let extensionWriterError = "ext_writer_error"
     /// Debug bisect for the "invalid broadcast session" failure (Debug chip EXT):
     /// 0 = full, 1 = writer only (no observers / heartbeat / extras), 2 = everything except the writer.
     static let extensionDebugMode = "ext_debug_mode"

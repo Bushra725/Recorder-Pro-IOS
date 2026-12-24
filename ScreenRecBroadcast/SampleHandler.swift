@@ -40,7 +40,12 @@ final class SampleHandler: RPBroadcastSampleHandler {
     private var appAudioInput: AVAssetWriterInput?
     private var micAudioInput: AVAssetWriterInput?
     private var outputURL: URL?
+    private var outputWidth = 0
+    private var outputHeight = 0
+    private var scaledBuffer: CVPixelBuffer?
     private var sessionStart: CMTime?
+    private var appendedAppAudio = false
+    private var appendedMicAudio = false
     private var lastVideoPTS: CMTime = .invalid
     private var lastAppendedVideoPTS: CMTime = .invalid
     private var pauseOffset: CMTime = .zero
@@ -86,15 +91,30 @@ final class SampleHandler: RPBroadcastSampleHandler {
     /// Progress marker the app reads back if this process dies (see
     /// `RecordingController.reportPreviousExtensionDeath`).
     private func stage(_ name: String) {
-        AppGroup.defaults.set(name, forKey: SharedKeys.extensionStage)
+        let d = AppGroup.defaults
+        d.set(name, forKey: SharedKeys.extensionStage)
+        // Crash diagnostics only work if the marker is on disk before the next call.
+        d.synchronize()
+    }
+
+    private func persistWriterError(_ message: String) {
+        let d = AppGroup.defaults
+        d.set(message, forKey: SharedKeys.extensionWriterError)
+        d.synchronize()
+    }
+
+    /// Runs `body` and returns an NSException reason instead of letting the
+    /// broadcast process abort.
+    private func catchingWriterException(_ body: @escaping () -> Void) -> String? {
+        ScreenRecCatchException(body)?.reason
     }
 
     override func broadcastStarted(withSetupInfo setupInfo: [String: NSObject]?) {
         let d = AppGroup.defaults
         stage("started")
-        targetShortEdge = d.object(forKey: SharedKeys.resolution) as? Int ?? 720
-        fps = max(15, d.object(forKey: SharedKeys.fps) as? Int ?? 30)
-        bitrate = max(1_000_000, d.object(forKey: SharedKeys.bitrate) as? Int ?? 8_000_000)
+        targetShortEdge = d.object(forKey: SharedKeys.resolution) == nil ? 720 : d.integer(forKey: SharedKeys.resolution)
+        fps = min(60, max(15, d.object(forKey: SharedKeys.fps) == nil ? 30 : d.integer(forKey: SharedKeys.fps)))
+        bitrate = min(20_000_000, max(1_000_000, d.object(forKey: SharedKeys.bitrate) == nil ? 8_000_000 : d.integer(forKey: SharedKeys.bitrate)))
         audioSource = d.string(forKey: SharedKeys.audioSource) ?? "MUTE"
         lockPortrait = d.string(forKey: SharedKeys.orientation) == "PORTRAIT"
         advancedEncoder = d.string(forKey: SharedKeys.recordingMode) == "ADVANCED"
@@ -115,10 +135,11 @@ final class SampleHandler: RPBroadcastSampleHandler {
         d.removeObject(forKey: SharedKeys.pendingLimitSeconds)
         d.removeObject(forKey: SharedKeys.pendingRegion)
         d.removeObject(forKey: SharedKeys.pendingScreenshotOnly)
+        d.removeObject(forKey: SharedKeys.extensionWriterError)
 
         // The system sheet already counts down 3 s. A longer countdown setting
         // (5 s, 10 s) drops the extra seconds here.
-        let countdown = d.object(forKey: SharedKeys.countdown) as? Int ?? 3
+        let countdown = d.object(forKey: SharedKeys.countdown) == nil ? 3 : d.integer(forKey: SharedKeys.countdown)
         skipUntil = Date().addingTimeInterval(TimeInterval(max(0, countdown - 3)))
 
         if screenshotOnly {
@@ -263,10 +284,16 @@ final class SampleHandler: RPBroadcastSampleHandler {
             return
         }
         if writer == nil {
+            guard pts.isValid, pts.isNumeric else { return }
             stage("writer_setup")
-            setUpWriter(width: CVPixelBufferGetWidth(pixelBuffer),
-                        height: CVPixelBufferGetHeight(pixelBuffer),
-                        firstPTS: pts)
+            if let reason = catchingWriterException({
+                self.setUpWriter(width: CVPixelBufferGetWidth(pixelBuffer),
+                                 height: CVPixelBufferGetHeight(pixelBuffer),
+                                 firstPTS: pts)
+            }) {
+                persistWriterError(reason)
+                resetWriter()
+            }
             stage(writer == nil ? "writer_failed" : "writer_ok")
             if writer == nil {
                 // Nothing will be saved: say so instead of silently dropping frames.
@@ -279,6 +306,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
         }
         guard let writer, writer.status == .writing,
               let videoInput, let adaptor, let start = sessionStart else { return }
+        guard let frame = preparedFrame(pixelBuffer) else { return }
 
         if paused { return }
         if resumePending {
@@ -305,7 +333,14 @@ final class SampleHandler: RPBroadcastSampleHandler {
             if CMTimeGetSeconds(CMTimeSubtract(outPTS, lastAppendedVideoPTS)) < minGap { return }
         }
         guard videoInput.isReadyForMoreMediaData else { return }
-        if adaptor.append(pixelBuffer, withPresentationTime: outPTS) {
+        var appended = false
+        if let reason = catchingWriterException({
+            appended = adaptor.append(frame, withPresentationTime: outPTS)
+        }) {
+            persistWriterError(reason)
+            return
+        }
+        if appended {
             if !lastAppendedVideoPTS.isValid { stage("frames") }
             lastAppendedVideoPTS = outPTS
             if !lockPortrait { orientationVotes[orientation, default: 0] += 1 }
@@ -323,17 +358,75 @@ final class SampleHandler: RPBroadcastSampleHandler {
     }
 
     private func setUpWriter(width: Int, height: Int, firstPTS: CMTime) {
+        guard width >= 2, height >= 2, firstPTS.isValid, firstPTS.isNumeric else {
+            persistWriterError("invalid first frame \(width)x\(height)")
+            return
+        }
         let shortEdge = min(width, height)
         let scale = targetShortEdge <= 0 ? 1.0 : min(1.0, Double(targetShortEdge) / Double(shortEdge))
         let outW = Self.even(Double(width) * scale)
         let outH = Self.even(Double(height) * scale)
+        guard outW >= 2, outH >= 2 else {
+            persistWriterError("invalid output size \(outW)x\(outH)")
+            return
+        }
 
-        let ext = autoRepair ? "mov" : "mp4"
-        let url = AppGroup.inbox.appendingPathComponent("rec_\(SharedFormat.stamp()).\(ext)")
+        stage("writer_inbox")
+        guard FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: AppGroup.id) != nil else {
+            persistWriterError("App Group container is missing")
+            return
+        }
+        let inbox = AppGroup.inbox
+        let probe = inbox.appendingPathComponent(".write_probe")
+        do {
+            try Data("ok".utf8).write(to: probe, options: .atomic)
+            try FileManager.default.removeItem(at: probe)
+        } catch {
+            persistWriterError("inbox not writable: \(error.localizedDescription)")
+            return
+        }
+
+        // Prefer the user's encoder, then fall back to the combination every
+        // device accepts: H.264 Baseline in a QuickTime file, no fragments.
+        var attempts: [(hevc: Bool, fragments: Bool, baseline: Bool)] = []
+        if advancedEncoder { attempts.append((true, autoRepair, false)) }
+        attempts.append((false, autoRepair, false))
+        attempts.append((false, false, true))
+        var lastError = "writer setup failed"
+        for attempt in attempts {
+            resetWriter()
+            var started = false
+            if let reason = catchingWriterException({
+                started = self.tryStartWriter(width: outW, height: outH, firstPTS: firstPTS,
+                                              hevc: attempt.hevc, fragments: attempt.fragments,
+                                              baseline: attempt.baseline, inbox: inbox)
+            }) {
+                persistWriterError(reason)
+                started = false
+            }
+            if started { return }
+            lastError = AppGroup.defaults.string(forKey: SharedKeys.extensionWriterError) ?? lastError
+        }
+        persistWriterError(lastError)
+        resetWriter()
+    }
+
+    private func tryStartWriter(width outW: Int, height outH: Int, firstPTS: CMTime,
+                                hevc: Bool, fragments: Bool, baseline: Bool, inbox: URL) -> Bool {
+        let stamp = String(Int(Date().timeIntervalSince1970 * 1000))
+        // DateFormatter is not safe on the writer queue and has aborted extensions.
+        let url = inbox.appendingPathComponent("rec_\(stamp).mov")
         try? FileManager.default.removeItem(at: url)
 
-        guard let w = try? AVAssetWriter(outputURL: url, fileType: autoRepair ? .mov : .mp4) else { return }
-        if autoRepair {
+        stage("writer_create")
+        let w: AVAssetWriter
+        do {
+            w = try AVAssetWriter(outputURL: url, fileType: .mov)
+        } catch {
+            persistWriterError(error.localizedDescription)
+            return false
+        }
+        if fragments {
             // Fragmented movie: if the extension is killed (memory, crash) the
             // file written so far is still playable — Android's "Auto Repair".
             w.movieFragmentInterval = CMTime(seconds: 2, preferredTimescale: 600)
@@ -342,15 +435,14 @@ final class SampleHandler: RPBroadcastSampleHandler {
         var compression: [String: Any] = [
             AVVideoAverageBitRateKey: bitrate,
             AVVideoExpectedSourceFrameRateKey: fps,
-            AVVideoMaxKeyFrameIntervalKey: fps * 2,
+            AVVideoMaxKeyFrameIntervalKey: max(1, fps * 2),
             AVVideoAllowFrameReorderingKey: false
         ]
-        let codec: AVVideoCodecType
-        if advancedEncoder {
-            codec = .hevc
-        } else {
-            codec = .h264
-            compression[AVVideoProfileLevelKey] = AVVideoProfileLevelH264HighAutoLevel
+        let codec = hevc ? AVVideoCodecType.hevc.rawValue : AVVideoCodecType.h264.rawValue
+        if !hevc {
+            compression[AVVideoProfileLevelKey] = baseline
+                ? AVVideoProfileLevelH264BaselineAutoLevel
+                : AVVideoProfileLevelH264MainAutoLevel
         }
         let videoSettings: [String: Any] = [
             AVVideoCodecKey: codec,
@@ -359,9 +451,19 @@ final class SampleHandler: RPBroadcastSampleHandler {
             AVVideoScalingModeKey: AVVideoScalingModeResizeAspect,
             AVVideoCompressionPropertiesKey: compression
         ]
+        stage("writer_inputs")
+        guard w.canApply(outputSettings: videoSettings, forMediaType: .video) else {
+            persistWriterError("video settings rejected \(outW)x\(outH) \(codec)")
+            try? FileManager.default.removeItem(at: url)
+            return false
+        }
         let vIn = AVAssetWriterInput(mediaType: .video, outputSettings: videoSettings)
         vIn.expectsMediaDataInRealTime = true
-        guard w.canAdd(vIn) else { return }
+        guard w.canAdd(vIn) else {
+            persistWriterError("cannot add video input")
+            try? FileManager.default.removeItem(at: url)
+            return false
+        }
         w.add(vIn)
 
         let audioSettings: [String: Any] = [
@@ -381,13 +483,74 @@ final class SampleHandler: RPBroadcastSampleHandler {
             if w.canAdd(a) { w.add(a); micAudioInput = a }
         }
 
-        guard w.startWriting() else { return }
+        stage("writer_start")
+        guard w.startWriting(), w.status == .writing else {
+            persistWriterError(w.error?.localizedDescription ?? "startWriting failed")
+            if w.status == .writing { w.cancelWriting() }
+            try? FileManager.default.removeItem(at: url)
+            return false
+        }
+        stage("writer_session")
         w.startSession(atSourceTime: firstPTS)
+        stage("writer_adaptor")
         writer = w
         videoInput = vIn
         adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: vIn, sourcePixelBufferAttributes: nil)
         outputURL = url
+        outputWidth = outW
+        outputHeight = outH
         sessionStart = firstPTS
+        return true
+    }
+
+    private func resetWriter() {
+        _ = catchingWriterException {
+            if let writer = self.writer, writer.status == .writing {
+                writer.cancelWriting()
+            }
+        }
+        writer = nil
+        videoInput = nil
+        adaptor = nil
+        appAudioInput = nil
+        micAudioInput = nil
+        if let outputURL { try? FileManager.default.removeItem(at: outputURL) }
+        outputURL = nil
+        outputWidth = 0
+        outputHeight = 0
+        scaledBuffer = nil
+        sessionStart = nil
+        appendedAppAudio = false
+        appendedMicAudio = false
+    }
+
+    /// ReplayKit frames are often an odd width (1179, 1284, …). H.264 needs even
+    /// edges, and the adaptor rejects a buffer whose size does not match.
+    private func preparedFrame(_ src: CVPixelBuffer) -> CVPixelBuffer? {
+        let sw = CVPixelBufferGetWidth(src)
+        let sh = CVPixelBufferGetHeight(src)
+        if sw == outputWidth && sh == outputHeight { return src }
+        guard outputWidth >= 2, outputHeight >= 2 else { return nil }
+        if scaledBuffer == nil
+            || CVPixelBufferGetWidth(scaledBuffer!) != outputWidth
+            || CVPixelBufferGetHeight(scaledBuffer!) != outputHeight {
+            var dst: CVPixelBuffer?
+            let attrs: [String: Any] = [
+                kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+                kCVPixelBufferWidthKey as String: outputWidth,
+                kCVPixelBufferHeightKey as String: outputHeight,
+                kCVPixelBufferIOSurfacePropertiesKey as String: [:] as [String: Any]
+            ]
+            CVPixelBufferCreate(kCFAllocatorDefault, outputWidth, outputHeight,
+                                kCVPixelFormatType_32BGRA, attrs as CFDictionary, &dst)
+            scaledBuffer = dst
+        }
+        guard let dst = scaledBuffer else { return nil }
+        let image = CIImage(cvPixelBuffer: src)
+        let sx = CGFloat(outputWidth) / CGFloat(max(1, sw))
+        let sy = CGFloat(outputHeight) / CGFloat(max(1, sh))
+        ciContext.render(image.transformed(by: CGAffineTransform(scaleX: sx, y: sy)), to: dst)
+        return dst
     }
 
     // MARK: - Audio
@@ -397,10 +560,20 @@ final class SampleHandler: RPBroadcastSampleHandler {
               let start = sessionStart, !paused, !resumePending else { return }
         let pts = CMSampleBufferGetPresentationTimeStamp(sample)
         guard pts >= start, input.isReadyForMoreMediaData else { return }
-        if pauseOffset == .zero {
-            input.append(sample)
-        } else if let shifted = Self.retimed(sample, by: pauseOffset) {
-            input.append(shifted)
+        var appended = false
+        if let reason = catchingWriterException({
+            if self.pauseOffset == .zero {
+                appended = input.append(sample)
+            } else if let shifted = Self.retimed(sample, by: self.pauseOffset) {
+                appended = input.append(shifted)
+            }
+        }) {
+            persistWriterError(reason)
+            return
+        }
+        if appended {
+            if input === appAudioInput { appendedAppAudio = true }
+            if input === micAudioInput { appendedMicAudio = true }
         }
     }
 
@@ -511,17 +684,31 @@ final class SampleHandler: RPBroadcastSampleHandler {
             wrapUp(false)
             return
         }
-        if lastAppendedVideoPTS.isValid { writer.endSession(atSourceTime: lastAppendedVideoPTS) }
-        videoInput?.markAsFinished()
-        appAudioInput?.markAsFinished()
-        micAudioInput?.markAsFinished()
-        writer.finishWriting {
-            let ok = writer.status == .completed
-            if !self.lastAppendedVideoPTS.isValid, let url = self.outputURL {
+        // markAsFinished / endSession on a writer that never received samples
+        // raises an NSException. ReplayKit calls broadcastFinished after a crash,
+        // so an unguarded teardown here turns one failure into "invalid session".
+        guard lastAppendedVideoPTS.isValid else {
+            _ = catchingWriterException { writer.cancelWriting() }
+            if let url = outputURL {
                 try? FileManager.default.removeItem(at: url)
-                self.outputURL = nil
+                outputURL = nil
             }
-            wrapUp(ok)
+            wrapUp(false)
+            return
+        }
+        if let reason = catchingWriterException({
+            writer.endSession(atSourceTime: self.lastAppendedVideoPTS)
+            self.videoInput?.markAsFinished()
+            if self.appendedAppAudio { self.appAudioInput?.markAsFinished() }
+            if self.appendedMicAudio { self.micAudioInput?.markAsFinished() }
+        }) {
+            persistWriterError(reason)
+            writer.cancelWriting()
+            wrapUp(false)
+            return
+        }
+        writer.finishWriting {
+            wrapUp(writer.status == .completed)
         }
     }
 

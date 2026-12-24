@@ -35,7 +35,7 @@ def files_under(rel, exts):
 
 
 app_swift = files_under("ScreenRecPro", (".swift",))
-ext_swift = files_under("ScreenRecBroadcast", (".swift",))
+ext_swift = files_under("ScreenRecBroadcast", (".swift", ".m"))
 wid_swift = files_under("ScreenRecLiveActivity", (".swift",))
 shared_all = ["Shared/AppGroup.swift", "Shared/RecordingActivity.swift"]
 
@@ -55,6 +55,7 @@ targets = {
     "ScreenRecBroadcast": {
         "type": "com.apple.product-type.app-extension", "product": "ScreenRecBroadcast.appex",
         "sources": ext_swift + ["Shared/AppGroup.swift"],
+        "bridging": "ScreenRecBroadcast/ScreenRecBroadcast-Bridging-Header.h",
         "resources": ["ScreenRecBroadcast/PrivacyInfo.xcprivacy", "VG:Localizable.strings"],
         "packages": [], "bundle": "com.ol.mob.screen.recorder.app.broadcast",
         "plist": "ScreenRecBroadcast/Info.plist", "ent": "ScreenRecBroadcast/ScreenRecBroadcast.entitlements",
@@ -96,7 +97,8 @@ def add(i, body):
 # ---------------------------------------------------------------- file refs
 FILETYPES = {".swift": "sourcecode.swift", ".plist": "text.plist.xml", ".xcassets": "folder.assetcatalog",
              ".entitlements": "text.plist.entitlements", ".xcprivacy": "text.plist.xml",
-             ".storekit": "text.json", ".strings": "text.plist.strings", ".md": "net.daringfireball.markdown"}
+             ".storekit": "text.json", ".strings": "text.plist.strings", ".md": "net.daringfireball.markdown",
+             ".m": "sourcecode.c.objc", ".h": "sourcecode.c.h"}
 
 all_files = sorted(set(
     app_swift + ext_swift + wid_swift + shared_all +
@@ -105,6 +107,7 @@ all_files = sorted(set(
      "ScreenRecBroadcast/PrivacyInfo.xcprivacy",
      "ScreenRecPro/Info.plist", "ScreenRecPro/ScreenRecPro.entitlements",
      "ScreenRecBroadcast/Info.plist", "ScreenRecBroadcast/ScreenRecBroadcast.entitlements",
+     "ScreenRecBroadcast/ExceptionCatcher.h", "ScreenRecBroadcast/ScreenRecBroadcast-Bridging-Header.h",
      "ScreenRecLiveActivity/Info.plist", "ScreenRecLiveActivity/ScreenRecLiveActivity.entitlements"]))
 
 for path in all_files:
@@ -238,6 +241,8 @@ def target_settings(t, spec, cfg):
             "APPLICATION_EXTENSION_API_ONLY": "YES",
             "SKIP_INSTALL": "YES",
         })
+    if spec.get("bridging"):
+        s["SWIFT_OBJC_BRIDGING_HEADER"] = spec["bridging"]
     return s
 
 
