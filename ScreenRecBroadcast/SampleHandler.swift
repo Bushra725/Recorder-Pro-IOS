@@ -46,6 +46,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
     private var sessionStart: CMTime?
     private var appendedAppAudio = false
     private var appendedMicAudio = false
+    private var writerFailed = false
     private var lastVideoPTS: CMTime = .invalid
     private var lastAppendedVideoPTS: CMTime = .invalid
     private var pauseOffset: CMTime = .zero
@@ -297,9 +298,13 @@ final class SampleHandler: RPBroadcastSampleHandler {
             stage(writer == nil ? "writer_failed" : "writer_ok")
             if writer == nil {
                 // Nothing will be saved: say so instead of silently dropping frames.
+                writerFailed = true
                 queueExtensionAnalytics(name: "record_failed", ["reason": "writer_setup_failed", "error_code": "ERR_WRITER"])
+                let detail = AppGroup.defaults.string(forKey: SharedKeys.extensionWriterError) ?? ""
+                let base = NSLocalizedString("ios_broadcast_writer_failed", comment: "")
+                let message = detail.isEmpty ? base : "\(base) (\(detail))"
                 DispatchQueue.main.async {
-                    self.finishAndExit(message: NSLocalizedString("ios_broadcast_writer_failed", comment: ""))
+                    self.finishAndExit(message: message)
                 }
                 return
             }
@@ -372,26 +377,19 @@ final class SampleHandler: RPBroadcastSampleHandler {
         }
 
         stage("writer_inbox")
-        guard FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: AppGroup.id) != nil else {
-            persistWriterError("App Group container is missing")
-            return
-        }
-        let inbox = AppGroup.inbox
-        let probe = inbox.appendingPathComponent(".write_probe")
-        do {
-            try Data("ok".utf8).write(to: probe, options: .atomic)
-            try FileManager.default.removeItem(at: probe)
-        } catch {
-            persistWriterError("inbox not writable: \(error.localizedDescription)")
+        guard let inbox = writableCaptureDirectory() else {
+            persistWriterError(AppGroup.defaults.string(forKey: SharedKeys.extensionWriterError)
+                               ?? "no writable capture folder")
             return
         }
 
-        // Prefer the user's encoder, then fall back to the combination every
-        // device accepts: H.264 Baseline in a QuickTime file, no fragments.
-        var attempts: [(hevc: Bool, fragments: Bool, baseline: Bool)] = []
-        if advancedEncoder { attempts.append((true, autoRepair, false)) }
-        attempts.append((false, autoRepair, false))
-        attempts.append((false, false, true))
+        // Minimal H.264 first: extra compression keys are a common reason
+        // AVAssetWriter rejects an otherwise valid broadcast size.
+        var attempts: [(hevc: Bool, fragments: Bool, minimal: Bool)] = [
+            (false, false, true),
+            (false, autoRepair, false)
+        ]
+        if advancedEncoder { attempts.insert((true, false, true), at: 0) }
         var lastError = "writer setup failed"
         for attempt in attempts {
             resetWriter()
@@ -399,7 +397,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
             if let reason = catchingWriterException({
                 started = self.tryStartWriter(width: outW, height: outH, firstPTS: firstPTS,
                                               hevc: attempt.hevc, fragments: attempt.fragments,
-                                              baseline: attempt.baseline, inbox: inbox)
+                                              minimal: attempt.minimal, inbox: inbox)
             }) {
                 persistWriterError(reason)
                 started = false
@@ -411,9 +409,28 @@ final class SampleHandler: RPBroadcastSampleHandler {
         resetWriter()
     }
 
+    /// The host app can only collect files from the App Group container.
+    private func writableCaptureDirectory() -> URL? {
+        guard let group = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: AppGroup.id) else {
+            persistWriterError("App Group container is missing")
+            return nil
+        }
+        let inbox = group.appendingPathComponent("Inbox", isDirectory: true)
+        do {
+            try FileManager.default.createDirectory(at: inbox, withIntermediateDirectories: true)
+            let probe = inbox.appendingPathComponent(".write_probe")
+            try Data("ok".utf8).write(to: probe, options: .atomic)
+            try FileManager.default.removeItem(at: probe)
+            return inbox
+        } catch {
+            persistWriterError("Inbox not writable: \(error.localizedDescription)")
+            return nil
+        }
+    }
+
     private func tryStartWriter(width outW: Int, height outH: Int, firstPTS: CMTime,
-                                hevc: Bool, fragments: Bool, baseline: Bool, inbox: URL) -> Bool {
-        let stamp = String(Int(Date().timeIntervalSince1970 * 1000))
+                                hevc: Bool, fragments: Bool, minimal: Bool, inbox: URL) -> Bool {
+        let stamp = UUID().uuidString.replacingOccurrences(of: "-", with: "")
         // DateFormatter is not safe on the writer queue and has aborted extensions.
         let url = inbox.appendingPathComponent("rec_\(stamp).mov")
         try? FileManager.default.removeItem(at: url)
@@ -432,35 +449,30 @@ final class SampleHandler: RPBroadcastSampleHandler {
             w.movieFragmentInterval = CMTime(seconds: 2, preferredTimescale: 600)
         }
 
-        var compression: [String: Any] = [
-            AVVideoAverageBitRateKey: bitrate,
-            AVVideoExpectedSourceFrameRateKey: fps,
-            AVVideoMaxKeyFrameIntervalKey: max(1, fps * 2),
-            AVVideoAllowFrameReorderingKey: false
-        ]
-        let codec = hevc ? AVVideoCodecType.hevc.rawValue : AVVideoCodecType.h264.rawValue
-        if !hevc {
-            compression[AVVideoProfileLevelKey] = baseline
-                ? AVVideoProfileLevelH264BaselineAutoLevel
-                : AVVideoProfileLevelH264MainAutoLevel
-        }
-        let videoSettings: [String: Any] = [
+        let codec: AVVideoCodecType = hevc ? .hevc : .h264
+        var videoSettings: [String: Any] = [
             AVVideoCodecKey: codec,
-            AVVideoWidthKey: outW,
-            AVVideoHeightKey: outH,
-            AVVideoScalingModeKey: AVVideoScalingModeResizeAspect,
-            AVVideoCompressionPropertiesKey: compression
+            AVVideoWidthKey: NSNumber(value: outW),
+            AVVideoHeightKey: NSNumber(value: outH)
         ]
-        stage("writer_inputs")
-        guard w.canApply(outputSettings: videoSettings, forMediaType: .video) else {
-            persistWriterError("video settings rejected \(outW)x\(outH) \(codec)")
-            try? FileManager.default.removeItem(at: url)
-            return false
+        if !minimal {
+            var compression: [String: Any] = [
+                AVVideoAverageBitRateKey: NSNumber(value: bitrate),
+                AVVideoExpectedSourceFrameRateKey: NSNumber(value: fps),
+                AVVideoMaxKeyFrameIntervalKey: NSNumber(value: max(1, fps * 2)),
+                AVVideoAllowFrameReorderingKey: NSNumber(value: false)
+            ]
+            if !hevc {
+                compression[AVVideoProfileLevelKey] = AVVideoProfileLevelH264HighAutoLevel
+            }
+            videoSettings[AVVideoCompressionPropertiesKey] = compression
+            videoSettings[AVVideoScalingModeKey] = AVVideoScalingModeResizeAspect
         }
+        stage("writer_inputs")
         let vIn = AVAssetWriterInput(mediaType: .video, outputSettings: videoSettings)
         vIn.expectsMediaDataInRealTime = true
         guard w.canAdd(vIn) else {
-            persistWriterError("cannot add video input")
+            persistWriterError("cannot add video input \(outW)x\(outH) \(codec.rawValue)")
             try? FileManager.default.removeItem(at: url)
             return false
         }
@@ -468,9 +480,9 @@ final class SampleHandler: RPBroadcastSampleHandler {
 
         let audioSettings: [String: Any] = [
             AVFormatIDKey: kAudioFormatMPEG4AAC,
-            AVSampleRateKey: 44_100,
-            AVNumberOfChannelsKey: 2,
-            AVEncoderBitRateKey: 128_000
+            AVSampleRateKey: NSNumber(value: 44_100),
+            AVNumberOfChannelsKey: NSNumber(value: 2),
+            AVEncoderBitRateKey: NSNumber(value: 128_000)
         ]
         if audioSource == "INTERNAL" || audioSource == "MIC_AND_INTERNAL" {
             let a = AVAssetWriterInput(mediaType: .audio, outputSettings: audioSettings)
@@ -485,7 +497,10 @@ final class SampleHandler: RPBroadcastSampleHandler {
 
         stage("writer_start")
         guard w.startWriting(), w.status == .writing else {
-            persistWriterError(w.error?.localizedDescription ?? "startWriting failed")
+            let err = w.error as NSError?
+            let detail = err.map { "\($0.localizedDescription) (\($0.domain) \($0.code))" }
+                ?? "startWriting failed status=\(w.status.rawValue)"
+            persistWriterError(detail)
             if w.status == .writing { w.cancelWriting() }
             try? FileManager.default.removeItem(at: url)
             return false
@@ -670,7 +685,8 @@ final class SampleHandler: RPBroadcastSampleHandler {
             d.set(0.0, forKey: SharedKeys.liveStartedAt)
             d.set(0.0, forKey: SharedKeys.livePausedAt)
             d.set(0.0, forKey: SharedKeys.liveHeartbeat)
-            d.set("finished", forKey: SharedKeys.extensionStage)
+            d.set(self.writerFailed ? "writer_failed" : "finished", forKey: SharedKeys.extensionStage)
+            d.synchronize()
             DarwinEvent.finished.post()
             completion()
         }
