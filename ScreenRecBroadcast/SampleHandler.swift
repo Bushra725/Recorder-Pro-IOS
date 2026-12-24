@@ -59,6 +59,8 @@ final class SampleHandler: RPBroadcastSampleHandler {
     private var screenshotDone = false      // writer queue only
     /// See SharedKeys.extensionDebugMode (0 full · 1 writer only · 2 no writer).
     private var debugMode = 0
+    /// Shown in the Home diagnostics alert so a stale extension is obvious.
+    private let extensionBuild = "20261224d"
     private var orientationVotes: [Int: Int] = [:]
 
     // MARK: misc
@@ -92,10 +94,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
     /// Progress marker the app reads back if this process dies (see
     /// `RecordingController.reportPreviousExtensionDeath`).
     private func stage(_ name: String) {
-        let d = AppGroup.defaults
-        d.set(name, forKey: SharedKeys.extensionStage)
-        // Crash diagnostics only work if the marker is on disk before the next call.
-        d.synchronize()
+        AppGroup.writeDiagnostics(name)
     }
 
     private func persistWriterError(_ message: String) {
@@ -112,6 +111,9 @@ final class SampleHandler: RPBroadcastSampleHandler {
 
     override func broadcastStarted(withSetupInfo setupInfo: [String: NSObject]?) {
         let d = AppGroup.defaults
+        d.set(extensionBuild, forKey: SharedKeys.extensionBuild)
+        d.synchronize()
+        _ = writableCaptureDirectory()
         stage("started")
         targetShortEdge = d.object(forKey: SharedKeys.resolution) == nil ? 720 : d.integer(forKey: SharedKeys.resolution)
         fps = min(60, max(15, d.object(forKey: SharedKeys.fps) == nil ? 30 : d.integer(forKey: SharedKeys.fps)))
@@ -267,6 +269,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
         guard let pixelBuffer = CMSampleBufferGetImageBuffer(sample) else { return }
         let pts = CMSampleBufferGetPresentationTimeStamp(sample)
         let orientation = Self.orientation(of: sample)
+        let frameSize = Self.frameSize(of: sample, pixelBuffer: pixelBuffer)
 
         if screenshotOnly {
             // No writer at all: save this frame and end the broadcast.
@@ -287,14 +290,10 @@ final class SampleHandler: RPBroadcastSampleHandler {
         if writer == nil {
             guard pts.isValid, pts.isNumeric else { return }
             stage("writer_setup")
-            if let reason = catchingWriterException({
-                self.setUpWriter(width: CVPixelBufferGetWidth(pixelBuffer),
-                                 height: CVPixelBufferGetHeight(pixelBuffer),
-                                 firstPTS: pts)
-            }) {
-                persistWriterError(reason)
-                resetWriter()
-            }
+            stage("writer_enter")
+            // Call setup directly. The previous outer catcher ran before any
+            // later stage was written, so a fault there still looked like writer_setup.
+            setUpWriter(width: frameSize.0, height: frameSize.1, firstPTS: pts)
             stage(writer == nil ? "writer_failed" : "writer_ok")
             if writer == nil {
                 // Nothing will be saved: say so instead of silently dropping frames.
@@ -363,6 +362,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
     }
 
     private func setUpWriter(width: Int, height: Int, firstPTS: CMTime) {
+        stage("writer_enter")
         guard width >= 2, height >= 2, firstPTS.isValid, firstPTS.isNumeric else {
             persistWriterError("invalid first frame \(width)x\(height)")
             return
@@ -685,8 +685,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
             d.set(0.0, forKey: SharedKeys.liveStartedAt)
             d.set(0.0, forKey: SharedKeys.livePausedAt)
             d.set(0.0, forKey: SharedKeys.liveHeartbeat)
-            d.set(self.writerFailed ? "writer_failed" : "finished", forKey: SharedKeys.extensionStage)
-            d.synchronize()
+            AppGroup.writeDiagnostics(self.writerFailed ? "writer_failed" : "finished")
             DarwinEvent.finished.post()
             completion()
         }
@@ -788,6 +787,17 @@ final class SampleHandler: RPBroadcastSampleHandler {
 
     private static func even(_ v: Double) -> Int {
         max(2, Int((v / 2).rounded()) * 2)
+    }
+
+    /// Prefer the format description: ReplayKit pixel buffers can be padded.
+    private static func frameSize(of sample: CMSampleBuffer, pixelBuffer: CVPixelBuffer) -> (Int, Int) {
+        if let format = CMSampleBufferGetFormatDescription(sample) {
+            let size = CMVideoFormatDescriptionGetDimensions(format)
+            if size.width >= 2, size.height >= 2 {
+                return (Int(size.width), Int(size.height))
+            }
+        }
+        return (CVPixelBufferGetWidth(pixelBuffer), CVPixelBufferGetHeight(pixelBuffer))
     }
 
     private static func retimed(_ sample: CMSampleBuffer, by offset: CMTime) -> CMSampleBuffer? {

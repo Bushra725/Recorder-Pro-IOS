@@ -56,7 +56,7 @@ final class RecordingController: ObservableObject {
             resetAbandonedCapture()
         }
         releaseHostAudio()
-        AppGroup.defaults.set("requested", forKey: SharedKeys.extensionStage)
+        AppGroup.writeDiagnostics("requested")
         deathChecked = false
         startToken &+= 1
         let token = startToken
@@ -94,7 +94,7 @@ final class RecordingController: ObservableObject {
         d.set(0.0, forKey: SharedKeys.livePausedAt)
         d.set(0.0, forKey: SharedKeys.liveHeartbeat)
         if d.string(forKey: SharedKeys.extensionStage) != "finished" {
-            d.set("finished", forKey: SharedKeys.extensionStage)
+            AppGroup.writeDiagnostics("finished")
         }
         status = .idle
         SoundFx.resumeAudio()
@@ -109,17 +109,20 @@ final class RecordingController: ObservableObject {
         deathChecked = true
         let d = AppGroup.defaults
         // "requested" = picker opened but never started (cancelled) — not a death.
-        if let stage = d.string(forKey: SharedKeys.extensionStage),
+        let stage = d.string(forKey: SharedKeys.extensionStage) ?? AppGroup.readDiagnosticsFile()
+        if let stage,
            !stage.isEmpty, stage != "finished", stage != "requested" {
             let detail = d.string(forKey: SharedKeys.extensionWriterError) ?? ""
-            let reported = detail.isEmpty ? stage : "\(stage) — \(detail)"
+            let build = d.string(forKey: SharedKeys.extensionBuild) ?? "unknown-build"
+            var reported = "\(stage) [\(build)]"
+            if !detail.isEmpty { reported += " — \(detail)" }
             AppAnalytics.appError(category: "recording_error", code: "EXT_DIED_AT_\(stage.uppercased())",
                                   message: "broadcast extension ended at stage \(reported)",
                                   feature: AppAnalytics.Feature.recording, trigger: "auto_on_launch", isFatal: true)
             #if DEBUG
             lastExtensionDeathStage = reported
             #endif
-            d.set("finished", forKey: SharedKeys.extensionStage)
+            AppGroup.writeDiagnostics("finished")
             d.removeObject(forKey: SharedKeys.extensionWriterError)
         }
     }

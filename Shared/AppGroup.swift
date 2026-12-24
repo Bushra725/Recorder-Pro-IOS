@@ -73,9 +73,25 @@ enum SharedKeys {
     static let extensionStage = "ext_stage"
     /// Last AVAssetWriter / App Group error from the broadcast extension.
     static let extensionWriterError = "ext_writer_error"
+    /// Build stamp written by the broadcast extension so Home can tell which binary ran.
+    static let extensionBuild = "ext_build"
     /// Debug bisect for the "invalid broadcast session" failure (Debug chip EXT):
     /// 0 = full, 1 = writer only (no observers / heartbeat / extras), 2 = everything except the writer.
     static let extensionDebugMode = "ext_debug_mode"
+
+    static var diagnosticsFile: URL {
+        container.appendingPathComponent("ext_diag.txt")
+    }
+
+    static func writeDiagnostics(_ text: String) {
+        defaults.set(text, forKey: SharedKeys.extensionStage)
+        defaults.synchronize()
+        try? text.write(to: diagnosticsFile, atomically: true, encoding: .utf8)
+    }
+
+    static func readDiagnosticsFile() -> String? {
+        try? String(contentsOf: diagnosticsFile, encoding: .utf8)
+    }
 }
 
 enum LiveStatus: String {
