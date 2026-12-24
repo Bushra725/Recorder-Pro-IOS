@@ -39,6 +39,20 @@ enum AppGroup {
         try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         return url
     }
+
+    static var diagnosticsFile: URL {
+        container.appendingPathComponent("ext_diag.txt")
+    }
+
+    static func writeDiagnostics(_ text: String) {
+        defaults.set(text, forKey: SharedKeys.extensionStage)
+        defaults.synchronize()
+        try? text.write(to: diagnosticsFile, atomically: true, encoding: .utf8)
+    }
+
+    static func readDiagnosticsFile() -> String? {
+        try? String(contentsOf: diagnosticsFile, encoding: .utf8)
+    }
 }
 
 /// UserDefaults keys shared across processes. The app's `Prefs` writes these,
@@ -78,20 +92,6 @@ enum SharedKeys {
     /// Debug bisect for the "invalid broadcast session" failure (Debug chip EXT):
     /// 0 = full, 1 = writer only (no observers / heartbeat / extras), 2 = everything except the writer.
     static let extensionDebugMode = "ext_debug_mode"
-
-    static var diagnosticsFile: URL {
-        container.appendingPathComponent("ext_diag.txt")
-    }
-
-    static func writeDiagnostics(_ text: String) {
-        defaults.set(text, forKey: SharedKeys.extensionStage)
-        defaults.synchronize()
-        try? text.write(to: diagnosticsFile, atomically: true, encoding: .utf8)
-    }
-
-    static func readDiagnosticsFile() -> String? {
-        try? String(contentsOf: diagnosticsFile, encoding: .utf8)
-    }
 }
 
 enum LiveStatus: String {
