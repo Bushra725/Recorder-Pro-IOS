@@ -85,13 +85,30 @@ final class ScreenTracker: @unchecked Sendable {
 
     /// Logs `screen_view` and pushes the screen.
     func enter(_ name: String, screenClass: String, feature: String, entryMethod: String) {
+        var replaced: (Entry, Int, String)?
         lock.lock()
+        // SwiftUI can deliver onAppear twice for the same visible screen.
+        if stack.last?.name == name {
+            lock.unlock()
+            return
+        }
+        // Root swaps (splash → onboarding / home) often skip onDisappear, so the
+        // previous cold-launch screen would never get screen_exit.
+        if entryMethod == "cold_launch", let top = stack.last, top.name != name {
+            let spent = Int(Date().timeIntervalSince(top.enteredAt))
+            replaced = (top, spent, _lastAction)
+            stack.removeLast()
+            _previousScreen = top.name
+        }
         if let i = stack.firstIndex(where: { $0.name == name }) { stack.remove(at: i) }
         let prev = stack.last?.name ?? _previousScreen
         stack.append(Entry(name: name, screenClass: screenClass, feature: feature, enteredAt: Date()))
         _previousAction = _lastAction
         _lastAction = "none"
         lock.unlock()
+        if let (top, spent, action) = replaced {
+            AppAnalytics.screenExit(name: top.name, exitType: "auto", timeSpentSec: spent, lastAction: action)
+        }
         AppAnalytics.screenView(name: name, screenClass: screenClass, previousScreen: prev,
                                 entryMethod: entryMethod, feature: feature)
     }

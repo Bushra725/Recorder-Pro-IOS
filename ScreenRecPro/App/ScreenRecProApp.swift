@@ -172,6 +172,9 @@ struct RootView: View {
     }
 
     private func finishSplash() {
+        // Splash is swapped out by RootView's stage switch; SwiftUI often skips
+        // onDisappear there, so log screen_exit before the next screen_view.
+        ScreenTracker.shared.exit(AppAnalytics.Screen.splash, exitType: "auto")
         AdsManager.shared.start()
         if !prefs.onboardingDone {
             stage = .onboarding

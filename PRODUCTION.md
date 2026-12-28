@@ -75,7 +75,7 @@ Implementation: `ScreenRecPro/Analytics/AppAnalytics.swift` (events), `ScreenTra
 | Event | Parameters | Fired |
 |---|---|---|
 | `screen_view` | screen_name, screen_class, previous_screen, entry_method, feature_category | every main screen and sub-screen / sheet on appear (and on return from a covering screen with `entry_method = back_button`, on app resume with `app_resume`) |
-| `screen_exit` | screen_name, exit_type (`back_pressed`, `app_minimized`, `task_abandoned`, `auto`), time_spent_sec, last_action | on disappear / background |
+| `screen_exit` | screen_name, exit_type (`back_pressed`, `app_minimized`, `task_abandoned`, `auto`), time_spent_sec, last_action | on disappear / background. Splash logs `screen_exit` (`auto`) in `finishSplash()` because SwiftUI often skips `onDisappear` when the launch screen is replaced |
 | `select_content` | content_type (button, bottom_tab, toggle, chip, card, menu_item, tool, push_notification, in_app_message), item_id, screen_name, feature_category, selection_value | every UI interaction |
 | `feature_start` | feature_category, source_screen | opening a tool (Router) / starting a recording / screenshot |
 | `feature_step_progress` | feature_category, step_number, step_name (+ capture settings on `recording_started`) | file_selected → processing_started / record_requested → broadcast_picker_shown → recording_started |
