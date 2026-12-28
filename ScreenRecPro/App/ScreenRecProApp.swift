@@ -13,6 +13,9 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         // Debug build still appears in Firebase Console › Analytics › DebugView.
         UserDefaults.standard.set(true, forKey: "/google/firebase/debug_mode")
         UserDefaults.standard.set(true, forKey: "/google/measurement/debug_mode")
+        // Leftover EXT1/EXT2 bisect modes skip heartbeat and in-app Stop, so a
+        // capture can end without ever being collected into the gallery.
+        AppGroup.defaults.set(0, forKey: SharedKeys.extensionDebugMode)
         #endif
         FirebaseApp.configure()
         Crashlytics.crashlytics().setCrashlyticsCollectionEnabled(true)

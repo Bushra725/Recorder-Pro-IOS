@@ -297,6 +297,8 @@ final class RecordingController: ObservableObject {
                     )
                 }
                 PostProcessor.shared.collect()
+            } else if PostProcessor.hasPendingCaptures {
+                PostProcessor.shared.collect()
             }
         } else if ticker == nil {
             ticker = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in

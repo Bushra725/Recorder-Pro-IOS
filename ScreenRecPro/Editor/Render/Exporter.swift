@@ -102,8 +102,18 @@ enum Exporter {
         let audioTracks = sidecar?.audioTracks ?? 1
         let asset = AVURLAsset(url: url)
         let duration = try await asset.load(.duration)
-        guard duration.seconds > 0.3, !(try await asset.loadTracks(withMediaType: .video)).isEmpty else {
+        let videoTracks = try await asset.loadTracks(withMediaType: .video)
+        guard !videoTracks.isEmpty else {
             throw Failure.failed("empty")
+        }
+        let seconds = duration.seconds
+        if !(seconds.isFinite && seconds > 0.3) {
+            // Fragmented / interrupted captures can have a missing duration.
+            // Keep the movie instead of treating it as empty.
+            let ext = url.pathExtension.lowercased() == "mov" ? "mov" : "mp4"
+            let out = MediaLibrary.tempURL(ext: ext)
+            try FileManager.default.copyItem(at: url, to: out)
+            return out
         }
 
         let needsRender = region != nil || rotation != 0 || watermark != nil

@@ -1,8 +1,10 @@
 import ReplayKit
 import AVFoundation
 import CoreImage
+import CoreMedia
 import CoreMotion
 import UIKit
+import VideoToolbox
 
 /// Broadcast Upload Extension: the part of the app that actually records the
 /// whole screen, including other apps. iOS starts it from the system broadcast
@@ -43,6 +45,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
     private var outputWidth = 0
     private var outputHeight = 0
     private var scaledBuffer: CVPixelBuffer?
+    private var pixelTransfer: VTPixelTransferSession?
     private var sessionStart: CMTime?
     private var appendedAppAudio = false
     private var appendedMicAudio = false
@@ -60,7 +63,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
     /// See SharedKeys.extensionDebugMode (0 full · 1 writer only · 2 no writer).
     private var debugMode = 0
     /// Shown in the Home diagnostics alert so a stale extension is obvious.
-    private let extensionBuild = "20261224e"
+    private let extensionBuild = "20261228a"
     private var orientationVotes: [Int: Int] = [:]
 
     // MARK: misc
@@ -162,13 +165,6 @@ final class SampleHandler: RPBroadcastSampleHandler {
         d.set(0.0, forKey: SharedKeys.livePausedAt)
         d.set(now, forKey: SharedKeys.liveHeartbeat)
 
-        if debugMode == 1 {
-            // Bisect: writer only. Stop comes from the red status pill / Control
-            // Center (broadcastFinished) or the timed limit.
-            stage("announced_minimal")
-            return
-        }
-
         events.observe(.pause) { [weak self] in self?.setPaused(true) }
         events.observe(.resume) { [weak self] in self?.setPaused(false) }
         events.observe(.stop) { [weak self] in
@@ -187,17 +183,19 @@ final class SampleHandler: RPBroadcastSampleHandler {
         timer.resume()
         heartbeat = timer
         DarwinEvent.started.post()
-        stage("announced")
+        stage(debugMode == 1 ? "announced_minimal" : "announced")
 
         // Non-critical extras come up after the session is established, off
         // the start-up path ReplayKit is watching.
         let shake = d.bool(forKey: SharedKeys.shakeToStop)
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
             guard let self, !self.exitRequested else { return }
-            if shake { self.startShakeDetection() }
+            if shake, self.debugMode != 1 { self.startShakeDetection() }
             let pressure = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
             pressure.setEventHandler { [weak self] in
                 guard let self else { return }
+                self.ciContext.clearCaches()
+                self.queue.async { self.scaledBuffer = nil }
                 self.queueExtensionAnalytics(
                     name: "extension_memory_warning",
                     ["elapsed_ms": self.elapsedMs()]
@@ -231,7 +229,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
         // torn down as soon as this returns, so wait for the file to close.
         let done = DispatchSemaphore(value: 0)
         queue.async { self.finalize { done.signal() } }
-        _ = done.wait(timeout: .now() + 10)
+        _ = done.wait(timeout: .now() + 20)
     }
 
     override func processSampleBuffer(_ sampleBuffer: CMSampleBuffer,
@@ -386,10 +384,11 @@ final class SampleHandler: RPBroadcastSampleHandler {
         // Minimal H.264 first: extra compression keys are a common reason
         // AVAssetWriter rejects an otherwise valid broadcast size.
         var attempts: [(hevc: Bool, fragments: Bool, minimal: Bool)] = [
-            (false, false, true),
+            (false, autoRepair, true),
             (false, autoRepair, false)
         ]
-        if advancedEncoder { attempts.insert((true, false, true), at: 0) }
+        if autoRepair { attempts.append((false, false, true)) }
+        if advancedEncoder { attempts.insert((true, autoRepair, true), at: 0) }
         var lastError = "writer setup failed"
         for attempt in attempts {
             resetWriter()
@@ -523,6 +522,11 @@ final class SampleHandler: RPBroadcastSampleHandler {
         outputWidth = outW
         outputHeight = outH
         sessionStart = firstPTS
+        // Prime each audio input with a silent frame. An input that never
+        // received samples cannot always be marked finished, and finishWriting
+        // then waits forever — ReplayKit kills the extension at stage "frames".
+        if let appAudioInput { appendSilentAudio(to: appAudioInput, at: firstPTS, app: true) }
+        if let micAudioInput { appendSilentAudio(to: micAudioInput, at: firstPTS, app: false) }
         return true
     }
 
@@ -537,6 +541,10 @@ final class SampleHandler: RPBroadcastSampleHandler {
         adaptor = nil
         appAudioInput = nil
         micAudioInput = nil
+        if let pixelTransfer {
+            VTPixelTransferSessionInvalidate(pixelTransfer)
+        }
+        pixelTransfer = nil
         if let outputURL { try? FileManager.default.removeItem(at: outputURL) }
         outputURL = nil
         outputWidth = 0
@@ -549,6 +557,8 @@ final class SampleHandler: RPBroadcastSampleHandler {
 
     /// ReplayKit frames are often an odd width (1179, 1284, …). H.264 needs even
     /// edges, and the adaptor rejects a buffer whose size does not match.
+    /// VideoToolbox scales in hardware and stays inside the 50 MB extension cap;
+    /// Core Image is only the fallback.
     private func preparedFrame(_ src: CVPixelBuffer) -> CVPixelBuffer? {
         let sw = CVPixelBufferGetWidth(src)
         let sh = CVPixelBufferGetHeight(src)
@@ -567,8 +577,19 @@ final class SampleHandler: RPBroadcastSampleHandler {
             CVPixelBufferCreate(kCFAllocatorDefault, outputWidth, outputHeight,
                                 kCVPixelFormatType_32BGRA, attrs as CFDictionary, &dst)
             scaledBuffer = dst
+            if pixelTransfer == nil {
+                var session: VTPixelTransferSession?
+                if VTPixelTransferSessionCreate(allocator: kCFAllocatorDefault,
+                                                pixelTransferSessionOut: &session) == noErr {
+                    pixelTransfer = session
+                }
+            }
         }
         guard let dst = scaledBuffer else { return nil }
+        if let pixelTransfer,
+           VTPixelTransferSessionTransferImage(pixelTransfer, from: src, to: dst) == noErr {
+            return dst
+        }
         let image = CIImage(cvPixelBuffer: src)
         let sx = CGFloat(outputWidth) / CGFloat(max(1, sw))
         let sy = CGFloat(outputHeight) / CGFloat(max(1, sh))
@@ -657,8 +678,8 @@ final class SampleHandler: RPBroadcastSampleHandler {
     private func finalize(_ completion: @escaping () -> Void) {
         guard !finalized else { completion(); return }
         finalized = true
+        stage("finishing")
         DispatchQueue.main.async {
-            self.heartbeat?.cancel()
             self.memoryPressure?.cancel()
             self.memoryPressure = nil
             self.motion.stopAccelerometerUpdates()
@@ -672,28 +693,32 @@ final class SampleHandler: RPBroadcastSampleHandler {
             durationMs = 0
         }
 
-        let wrapUp: (Bool) -> Void = { clean in
-            if let url = self.outputURL {
-                let rotation = self.lockPortrait ? 0 : self.dominantRotation()
-                let tracks = (self.appAudioInput != nil ? 1 : 0) + (self.micAudioInput != nil ? 1 : 0)
-                let sidecar = CaptureSidecar(
-                    fileName: url.lastPathComponent,
-                    durationMs: durationMs,
-                    region: self.region,
-                    rotationDeg: rotation,
-                    audioTracks: tracks,
-                    finishedCleanly: clean,
-                    createdAt: Date()
-                )
-                if let data = try? JSONEncoder().encode(sidecar) {
-                    try? data.write(to: url.appendingPathExtension("json"))
-                }
+        let writeSidecar: (Bool) -> Void = { clean in
+            guard let url = self.outputURL else { return }
+            let rotation = self.lockPortrait ? 0 : self.dominantRotation()
+            let tracks = (self.appAudioInput != nil ? 1 : 0) + (self.micAudioInput != nil ? 1 : 0)
+            let sidecar = CaptureSidecar(
+                fileName: url.lastPathComponent,
+                durationMs: durationMs,
+                region: self.region,
+                rotationDeg: rotation,
+                audioTracks: tracks,
+                finishedCleanly: clean,
+                createdAt: Date()
+            )
+            if let data = try? JSONEncoder().encode(sidecar) {
+                try? data.write(to: url.appendingPathExtension("json"))
             }
+        }
+
+        let wrapUp: (Bool) -> Void = { clean in
+            writeSidecar(clean)
             d.set(LiveStatus.idle.rawValue, forKey: SharedKeys.liveStatus)
             d.set(0.0, forKey: SharedKeys.liveStartedAt)
             d.set(0.0, forKey: SharedKeys.livePausedAt)
             d.set(0.0, forKey: SharedKeys.liveHeartbeat)
             AppGroup.writeDiagnostics(self.writerFailed ? "writer_failed" : "finished")
+            DispatchQueue.main.async { self.heartbeat?.cancel() }
             DarwinEvent.finished.post()
             completion()
         }
@@ -719,19 +744,35 @@ final class SampleHandler: RPBroadcastSampleHandler {
             wrapUp(false)
             return
         }
+        // Sidecar first: if ReplayKit tears the process down during finishWriting,
+        // the app can still collect a fragmented movie.
+        writeSidecar(false)
         if let reason = catchingWriterException({
             writer.endSession(atSourceTime: self.lastAppendedVideoPTS)
             self.videoInput?.markAsFinished()
-            if self.appendedAppAudio { self.appAudioInput?.markAsFinished() }
-            if self.appendedMicAudio { self.micAudioInput?.markAsFinished() }
+            self.appAudioInput?.markAsFinished()
+            self.micAudioInput?.markAsFinished()
         }) {
             persistWriterError(reason)
-            writer.cancelWriting()
-            wrapUp(false)
-            return
         }
-        writer.finishWriting {
+        if writer.status == .writing {
+            writer.finishWriting {
+                wrapUp(writer.status == .completed)
+            }
+        } else {
             wrapUp(writer.status == .completed)
+        }
+    }
+
+    /// One silent AAC-bound PCM frame so every added audio input has samples.
+    private func appendSilentAudio(to input: AVAssetWriterInput, at pts: CMTime, app: Bool) {
+        guard input.isReadyForMoreMediaData, let sample = Self.silentAudioSample(at: pts) else { return }
+        var appended = false
+        _ = catchingWriterException {
+            appended = input.append(sample)
+        }
+        if appended {
+            if app { appendedAppAudio = true } else { appendedMicAudio = true }
         }
     }
 
@@ -806,6 +847,49 @@ final class SampleHandler: RPBroadcastSampleHandler {
             }
         }
         return (CVPixelBufferGetWidth(pixelBuffer), CVPixelBufferGetHeight(pixelBuffer))
+    }
+
+    private static func silentAudioSample(at pts: CMTime) -> CMSampleBuffer? {
+        let sampleRate = 44_100.0
+        let channels: UInt32 = 2
+        let frames = 1_024
+        var asbd = AudioStreamBasicDescription(
+            mSampleRate: sampleRate,
+            mFormatID: kAudioFormatLinearPCM,
+            mFormatFlags: kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsPacked,
+            mBytesPerPacket: channels * 2,
+            mFramesPerPacket: 1,
+            mBytesPerFrame: channels * 2,
+            mChannelsPerFrame: channels,
+            mBitsPerChannel: 16,
+            mReserved: 0
+        )
+        var format: CMAudioFormatDescription?
+        guard CMAudioFormatDescriptionCreate(allocator: kCFAllocatorDefault, asbd: &asbd,
+                                             layoutSize: 0, layout: nil,
+                                             magicCookieSize: 0, magicCookie: nil,
+                                             extensions: nil, formatDescriptionOut: &format) == noErr,
+              let format else { return nil }
+        let dataSize = frames * Int(channels) * 2
+        var block: CMBlockBuffer?
+        guard CMBlockBufferCreateWithMemoryBlock(allocator: kCFAllocatorDefault, memoryBlock: nil,
+                                                 blockLength: dataSize, blockAllocator: kCFAllocatorDefault,
+                                                 customBlockSource: nil, offsetToData: 0,
+                                                 dataLength: dataSize, flags: kCMBlockBufferAssureMemoryNowFlag,
+                                                 blockBufferOut: &block) == noErr,
+              let block else { return nil }
+        _ = CMBlockBufferFillDataBytes(with: Int8(0), blockBuffer: block, offsetIntoDestination: 0, dataLength: dataSize)
+        var sample: CMSampleBuffer?
+        var timing = CMSampleTimingInfo(duration: CMTime(value: 1, timescale: 44_100),
+                                        presentationTimeStamp: pts,
+                                        decodeTimeStamp: .invalid)
+        var sampleSize = Int(channels * 2)
+        guard CMSampleBufferCreate(allocator: kCFAllocatorDefault, dataBuffer: block, dataReady: true,
+                                   makeDataReadyCallback: nil, refcon: nil, formatDescription: format,
+                                   sampleCount: frames, sampleTimingEntryCount: 1, sampleTimingArray: &timing,
+                                   sampleSizeEntryCount: 1, sampleSizeArray: &sampleSize,
+                                   sampleBufferOut: &sample) == noErr else { return nil }
+        return sample
     }
 
     private static func retimed(_ sample: CMSampleBuffer, by offset: CMTime) -> CMSampleBuffer? {

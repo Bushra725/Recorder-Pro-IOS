@@ -103,6 +103,8 @@ struct HomeView: View {
         .overlay { if brushActive { BrushOverlay(onClose: { brushActive = false }) } }
         .onAppear {
             library.reload()
+            rec.sync()
+            PostProcessor.shared.collect()
             if !prefs.firstRecordPromptShown && prefs.totalRecordings == 0 { showFirstPrompt = true }
         }
         .onChange(of: post.lastVideo == nil) { dismissed in
