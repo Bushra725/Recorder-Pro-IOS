@@ -41,14 +41,14 @@ Cold launch (first run)
 ```
 screen_view(splash_screen, previous=none, entry=cold_launch)
 screen_exit(splash_screen, auto)
-screen_view(onboarding_screen_1) · tutorial_begin(first_launch_intro)
+tutorial_begin(first_launch_intro)
+screen_view(onboarding_screen_1)
 onboarding_step(1, language_select, viewed)
-permission_event(ad_consent, prompt_shown → granted/not_required, popup=consent_form)   ← UMP
-permission_event(app_tracking, prompt_shown → granted/denied)                             ← ATT
+permission_event(ad_consent / app_tracking)   ← UMP then ATT, screen_name=onboarding_screen_1
 screen_exit(onboarding_screen_1)
-screen_view(onboarding_screen_2) → onboarding_step(2, …) → screen_exit(onboarding_screen_2)  … one panel at a time
+screen_view(onboarding_screen_2) → onboarding_step(2, …) → screen_exit(onboarding_screen_2)
+… same for onboarding_screen_3 and onboarding_screen_4, each with its own screen_name
 tutorial_complete(completed_all_steps|skipped_early, total_time_sec)
-screen_exit(onboarding_screen_n)
 screen_view(home_dashboard, previous=onboarding_screen_n)
 custom_ads(app_open, placement=app_launch, requested → loaded → shown → impression → dismissed)
 permission_event(notifications, prompt_shown → granted/denied, trigger=auto_on_launch)

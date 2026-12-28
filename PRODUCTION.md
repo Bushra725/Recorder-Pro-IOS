@@ -82,8 +82,8 @@ Implementation: `ScreenRecPro/Analytics/AppAnalytics.swift` (events), `ScreenTra
 | `feature_complete` | feature_category, status, duration_sec, error_reason, data_size_mb, output_action, data_types, item_count | export saved / recording saved / cancelled / failed |
 | `custom_ads` | placement, ad_status, ad_format, screen_name, feature_category, ad_network, error_code (+ ad_unit, elapsed_ms) | requested, loaded, load_failed, shown, impression, not_ready, show_failed, clicked, dismissed, reward_earned, skipped_* — suppressed entirely while Remote Config `ads_enabled` is false |
 | `permission_event` | permission_type, permission_status, screen_name, feature_category, trigger_source, request_attempt, popup_type | ATT, UMP consent, microphone, camera, photos (storage_media), notifications |
-| `tutorial_begin` | onboarding_type | after splash `screen_view` + `screen_exit`, with `screen_view(onboarding_screen_1)`; UMP/ATT `permission_event` follows, then that panel's `screen_exit` |
-| `onboarding_step` | step_number, step_name, user_action, time_spent_sec | once per visible panel (`onboarding_screen_1` …); that panel also logs `screen_view` / `screen_exit` |
+| `tutorial_begin` | onboarding_type | after splash `screen_view` + `screen_exit`, before the first onboarding `screen_view` |
+| `onboarding_step` | step_number, step_name, user_action, time_spent_sec | once per visible panel. First panel: `tutorial_begin` → `screen_view(onboarding_screen_1)` → `onboarding_step` → `permission_event` → `screen_exit`. Later panels use the matching `onboarding_screen_N` name |
 | `tutorial_complete` | completion_type, total_time_sec | finish or skip |
 | `view_promotion` | promotion_name, creative_slot | paywall opened |
 | `begin_checkout` | item_id, value, currency (+ items) | Subscribe tapped |

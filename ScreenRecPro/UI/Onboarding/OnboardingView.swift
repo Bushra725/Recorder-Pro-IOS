@@ -106,9 +106,6 @@ struct OnboardingView: View {
             guard visibleStep == 0 else { return }
             startedAt = Date()
             showStep(0, entry: "cold_launch", beginsTutorial: true)
-            // Consent / ATT after onboarding_screen_1 is on screen, so
-            // permission_event lands between that screen_view and screen_exit.
-            AdsManager.shared.start()
         }
         .onDisappear {
             leaveVisibleStep()
@@ -147,8 +144,9 @@ struct OnboardingView: View {
         showStep(newPage, entry: "auto", beginsTutorial: false)
     }
 
-    /// Shows one panel: exit the previous onboarding screen, then
-    /// `screen_view` + a single `onboarding_step` for this panel only.
+    /// Shows one panel with that panel's own `screen_name`:
+    /// first page: tutorial_begin → screen_view → onboarding_step → permissions
+    /// later pages: screen_exit(previous) → screen_view → onboarding_step
     private func showStep(_ index: Int, entry: String, beginsTutorial: Bool) {
         let step = index + 1
         if visibleStep != 0, visibleStep != step {
@@ -156,14 +154,19 @@ struct OnboardingView: View {
         }
         visibleStep = step
         pageEnteredAt = Date()
-        ScreenTracker.shared.enter(AppAnalytics.Screen.onboardingPage(step),
-                                   screenClass: "OnboardingView",
-                                   feature: AppAnalytics.Feature.navigation,
-                                   entryMethod: entry)
         if beginsTutorial {
             AppAnalytics.tutorialBegin(type: "first_launch_intro")
         }
+        ScreenTracker.shared.enter(AppAnalytics.Screen.onboardingPage(step),
+                                   screenClass: "Onboarding.\(stepNames[index])",
+                                   feature: AppAnalytics.Feature.navigation,
+                                   entryMethod: entry)
         AppAnalytics.onboardingStep(step: step, name: stepNames[index], action: "viewed", timeSpentSec: 0)
+        if beginsTutorial {
+            // Consent / ATT after this panel is on screen, so permission_event
+            // carries screen_name = onboarding_screen_1 and lands before screen_exit.
+            AdsManager.shared.markLaunchScreensReady()
+        }
     }
 
     private func leaveVisibleStep() {

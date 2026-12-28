@@ -56,6 +56,9 @@ final class AdsManager: NSObject, ObservableObject {
     private var adShownAt = Date.distantPast
 
     private var consentFlowRunning = false
+    /// Consent / ATT stay off until splash has exited and the first real
+    /// screen (`onboarding_screen_1` or home) has logged `screen_view`.
+    private var launchScreensReady = false
     private var retryAttempts: [String: Int] = [:]
     private var retryTasks: [String: Task<Void, Never>] = [:]
 
@@ -69,8 +72,15 @@ final class AdsManager: NSObject, ObservableObject {
 
     // MARK: - Start-up: consent (UMP) → ATT → SDK
 
+    /// Call after splash `screen_exit` and the next screen's `screen_view`.
+    func markLaunchScreensReady() {
+        launchScreensReady = true
+        start()
+    }
+
     /// Safe to call repeatedly (splash, every foreground) until the SDK runs.
     func start() {
+        guard launchScreensReady else { return }
         Task { await startAfterRemoteConfig() }
     }
 

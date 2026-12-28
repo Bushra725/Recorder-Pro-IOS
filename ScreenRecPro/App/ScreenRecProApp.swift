@@ -172,9 +172,8 @@ struct RootView: View {
     }
 
     private func finishSplash() {
-        // Splash must fully close in GA4 before onboarding or consent:
-        // screen_view(splash) → screen_exit(splash) → onboarding screen_view.
-        // UMP / ATT start only after that next screen is visible.
+        // Splash is fully done before any other screen or permission prompt:
+        // screen_view(splash_screen) → screen_exit(splash_screen).
         ScreenTracker.shared.exit(AppAnalytics.Screen.splash, exitType: "auto")
         if !prefs.onboardingDone {
             stage = .onboarding
@@ -185,6 +184,10 @@ struct RootView: View {
 
     private func enterMain(fromOnboarding: Bool) {
         stage = .main
+        if !fromOnboarding {
+            // Returning user: wait until home has logged screen_view, then consent.
+            onMain(after: 0.05) { AdsManager.shared.markLaunchScreensReady() }
+        }
         // The splash already took ~1.4 s; show a ready app-open ad on top of home.
         onMain(after: fromOnboarding ? 0.8 : 1.2) {
             AdsManager.shared.showAppOpenIfAvailable(placement: "app_launch")
