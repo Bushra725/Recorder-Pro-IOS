@@ -172,8 +172,8 @@ struct RootView: View {
     }
 
     private func finishSplash() {
-        // Splash is swapped out by RootView's stage switch; SwiftUI often skips
-        // onDisappear there, so log screen_exit before the next screen_view.
+        // Leave splash before the next root appears so GA4 sees
+        // screen_view(splash) → screen_exit(splash) → tutorial_begin.
         ScreenTracker.shared.exit(AppAnalytics.Screen.splash, exitType: "auto")
         AdsManager.shared.start()
         if !prefs.onboardingDone {

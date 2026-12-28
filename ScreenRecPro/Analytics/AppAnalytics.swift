@@ -47,6 +47,9 @@ enum AppAnalytics {
     enum Screen {
         static let splash = "splash_screen"
         static let onboarding = "onboarding_screen"
+        /// One GA4 screen per onboarding panel so each page gets its own
+        /// `screen_view` / `screen_exit`.
+        static func onboardingPage(_ step: Int) -> String { "onboarding_screen_\(step)" }
         static let homeVideo = "home_dashboard"
         static let homePhoto = "photo_tab_screen"
         static let homeEdit = "edit_tools_screen"

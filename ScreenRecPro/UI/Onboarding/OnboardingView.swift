@@ -4,6 +4,10 @@ import SwiftUI
 /// picker on page one. Android asks for the notification permission on the last
 /// page (its control bar is a notification); iOS's equivalent — Live Activity
 /// controls — needs no permission, so the last page explains them instead.
+///
+/// One panel is on screen at a time. TabView's page style instantiates every
+/// child at once, which fired every `onboarding_step` together and skipped the
+/// per-page `screen_view` / `screen_exit` pair.
 struct OnboardingView: View {
     let onDone: () -> Void
 
@@ -11,7 +15,7 @@ struct OnboardingView: View {
     @State private var showLanguages = false
     @State private var pageEnteredAt = Date()
     @State private var startedAt = Date()
-    @State private var lastAction = "swiped"
+    @State private var visibleStep = 0
     @ObservedObject private var localizer = Localizer.shared
 
     /// `onboarding_step.step_name` per panel (sheet vocabulary).
@@ -45,8 +49,6 @@ struct OnboardingView: View {
                     if page < pages.count - 1 {
                         Button(L("skip")) {
                             AppAnalytics.tap("btn_skip", value: "\(page + 1)")
-                            AppAnalytics.onboardingStep(step: page + 1, name: stepNames[page], action: "skipped",
-                                                        timeSpentSec: Int(Date().timeIntervalSince(pageEnteredAt)))
                             finish(skipped: true)
                         }
                             .foregroundStyle(Brand.textMuted)
@@ -56,13 +58,20 @@ struct OnboardingView: View {
                 .padding(.top, 8)
                 .frame(height: 44)
 
-                TabView(selection: $page) {
-                    ForEach(pages.indices, id: \.self) { i in
-                        pageView(pages[i]).tag(i)
-                    }
-                }
-                .tabViewStyle(.page(indexDisplayMode: .never))
-                .animation(.easeInOut, value: page)
+                pageView(pages[page])
+                    .id(page)
+                    .transition(.asymmetric(insertion: .move(edge: .trailing),
+                                            removal: .move(edge: .leading)))
+                    .gesture(
+                        DragGesture(minimumDistance: 40)
+                            .onEnded { value in
+                                if value.translation.width < -50, page < pages.count - 1 {
+                                    go(to: page + 1)
+                                } else if value.translation.width > 50, page > 0 {
+                                    go(to: page - 1)
+                                }
+                            }
+                    )
 
                 HStack(spacing: 8) {
                     ForEach(pages.indices, id: \.self) { i in
@@ -76,14 +85,11 @@ struct OnboardingView: View {
 
                 Button(page == pages.count - 1 ? L("get_started") : L("next")) {
                     SoundFx.tick()
-                    lastAction = "next_clicked"
                     if page < pages.count - 1 {
                         AppAnalytics.tap("btn_next", value: "\(page + 1)")
-                        page += 1
+                        go(to: page + 1)
                     } else {
                         AppAnalytics.tap("btn_get_started")
-                        AppAnalytics.onboardingStep(step: page + 1, name: stepNames[page], action: "next_clicked",
-                                                    timeSpentSec: Int(Date().timeIntervalSince(pageEnteredAt)))
                         finish(skipped: false)
                     }
                 }
@@ -96,24 +102,13 @@ struct OnboardingView: View {
             LanguagePicker()
                 .analyticsScreen(AppAnalytics.Screen.language, screenClass: "LanguagePicker", entry: "onboarding")
         }
-        .analyticsScreen(AppAnalytics.Screen.onboarding, screenClass: "OnboardingView", entry: "cold_launch",
-                         exit: { "auto" }, onEnter: {
-            // Sequence: screen_view(onboarding_screen) → tutorial_begin → onboarding_step(1, viewed)
+        .onAppear {
+            guard visibleStep == 0 else { return }
             startedAt = Date()
-            pageEnteredAt = Date()
-            AppAnalytics.tutorialBegin(type: "first_launch_intro")
-            AppAnalytics.onboardingStep(step: 1, name: stepNames[0], action: "viewed", timeSpentSec: 0)
-        })
-        .onChange(of: page) { newPage in
-            // Leaving the previous panel (Next tap or swipe) …
-            let previous = max(0, min(stepNames.count - 1, newPage > 0 ? newPage - 1 : newPage + 1))
-            AppAnalytics.onboardingStep(step: previous + 1, name: stepNames[previous], action: lastAction,
-                                        timeSpentSec: Int(Date().timeIntervalSince(pageEnteredAt)))
-            lastAction = "swiped"
-            pageEnteredAt = Date()
-            // … and viewing the new one.
-            AppAnalytics.onboardingStep(step: newPage + 1, name: stepNames[min(newPage, stepNames.count - 1)],
-                                        action: "viewed", timeSpentSec: 0)
+            showStep(0, entry: "cold_launch", beginsTutorial: true)
+        }
+        .onDisappear {
+            leaveVisibleStep()
         }
     }
 
@@ -139,13 +134,45 @@ struct OnboardingView: View {
             Spacer()
             Spacer()
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .contentShape(Rectangle())
-        .onTapGesture { if page < pages.count - 1 { lastAction = "next_clicked"; page += 1 } }
+    }
+
+    private func go(to newPage: Int) {
+        guard newPage != page, pages.indices.contains(newPage) else { return }
+        withAnimation(.easeInOut) { page = newPage }
+        showStep(newPage, entry: "auto", beginsTutorial: false)
+    }
+
+    /// Shows one panel: exit the previous onboarding screen, then
+    /// `screen_view` + a single `onboarding_step` for this panel only.
+    private func showStep(_ index: Int, entry: String, beginsTutorial: Bool) {
+        let step = index + 1
+        if visibleStep != 0, visibleStep != step {
+            ScreenTracker.shared.exit(AppAnalytics.Screen.onboardingPage(visibleStep), exitType: "auto")
+        }
+        visibleStep = step
+        pageEnteredAt = Date()
+        ScreenTracker.shared.enter(AppAnalytics.Screen.onboardingPage(step),
+                                   screenClass: "OnboardingView",
+                                   feature: AppAnalytics.Feature.navigation,
+                                   entryMethod: entry)
+        if beginsTutorial {
+            AppAnalytics.tutorialBegin(type: "first_launch_intro")
+        }
+        AppAnalytics.onboardingStep(step: step, name: stepNames[index], action: "viewed", timeSpentSec: 0)
+    }
+
+    private func leaveVisibleStep() {
+        guard visibleStep != 0 else { return }
+        ScreenTracker.shared.exit(AppAnalytics.Screen.onboardingPage(visibleStep), exitType: "auto")
+        visibleStep = 0
     }
 
     private func finish(skipped: Bool = false) {
         AppAnalytics.tutorialComplete(type: skipped ? "skipped_early" : "completed_all_steps",
                                       totalSec: Int(Date().timeIntervalSince(startedAt)))
+        leaveVisibleStep()
         Prefs.shared.onboardingDone = true
         onDone()
     }

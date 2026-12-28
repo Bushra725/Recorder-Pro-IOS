@@ -92,9 +92,11 @@ final class ScreenTracker: @unchecked Sendable {
             lock.unlock()
             return
         }
-        // Root swaps (splash → onboarding / home) often skip onDisappear, so the
-        // previous cold-launch screen would never get screen_exit.
-        if entryMethod == "cold_launch", let top = stack.last, top.name != name {
+        // Root swaps (splash → onboarding / home) deliver the next onAppear
+        // before the previous onDisappear, so splash would otherwise exit only
+        // after tutorial_begin / onboarding_step.
+        if let top = stack.last, top.name != name,
+           entryMethod == "cold_launch" || top.name == AppAnalytics.Screen.splash {
             let spent = Int(Date().timeIntervalSince(top.enteredAt))
             replaced = (top, spent, _lastAction)
             stack.removeLast()
