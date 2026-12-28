@@ -6,7 +6,7 @@
 |---|---|---|
 | Firebase Core | Ready | `FirebaseApp.configure()` in `AppDelegate`; `GoogleService-Info.plist` for project `yourmob-screen-recorder-ios`, bundle `com.ol.mob.screen.recorder.app` |
 | Crashlytics | Ready | SDK linked, collection enabled, dSYM upload run script present; debug Settings row to test a crash |
-| Analytics (GA4) | Ready | Sheet taxonomy — see **GA4 events** below. `FirebaseAutomaticScreenReportingEnabled = NO` (screen_view is logged manually with the sheet's parameters). Debug builds enable Analytics DebugView (`-FIRDebugEnabled` + persisted debug flags) so events show in Firebase Console › Analytics › DebugView |
+| Analytics (GA4) | Ready | Sheet taxonomy — see **GA4 events** below. `FirebaseAutomaticScreenReportingEnabled = NO` (screen_view is logged manually with the sheet's parameters). Debug builds enable Analytics DebugView before `FirebaseApp.configure()` (`-FIRDebugEnabled`, `-FIRAnalyticsDebugEnabled`, persisted `/google/firebase/debug_mode` + `/google/measurement/debug_mode`). Home shows a **DV** chip; tap it, then open Firebase Console › Analytics › DebugView |
 | Remote Config | Ready | `RemoteConfigManager` — every ad knob (cool-down, caps, per-format kill switches) is read from RC; real-time update listener; defaults match shipped behaviour |
 | Cloud Messaging (push) | Ready | `PushManager` — APNs registration, FCM token, topics `all_users` / `ios_users`, foreground banners, tap → deep link. **Upload your APNs key in Firebase Console › Project settings › Cloud Messaging** |
 | In-App Messaging | Ready | `FirebaseInAppMessaging` linked, display delegate logs impressions/clicks to GA4 |

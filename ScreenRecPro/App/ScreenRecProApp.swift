@@ -3,16 +3,47 @@ import FirebaseCrashlytics
 import SwiftUI
 import UIKit
 
+/// Turns on Analytics DebugView before `FirebaseApp.configure()`.
+/// Scheme arguments only apply when Xcode launches the app; Debug builds also
+/// persist the flags so a home-screen launch still shows up in the console.
+enum FirebaseDebugView {
+    static func prepare() {
+        let defaults = UserDefaults.standard
+        #if DEBUG
+        if !CommandLine.arguments.contains("-FIRDebugEnabled") {
+            CommandLine.arguments.append("-FIRDebugEnabled")
+        }
+        if !CommandLine.arguments.contains("-FIRAnalyticsDebugEnabled") {
+            CommandLine.arguments.append("-FIRAnalyticsDebugEnabled")
+        }
+        defaults.set(true, forKey: "/google/firebase/debug_mode")
+        defaults.set(true, forKey: "/google/measurement/debug_mode")
+        defaults.synchronize()
+        writeMeasurementDebugFlag(true)
+        #else
+        defaults.removeObject(forKey: "/google/firebase/debug_mode")
+        defaults.removeObject(forKey: "/google/measurement/debug_mode")
+        defaults.synchronize()
+        writeMeasurementDebugFlag(false)
+        #endif
+    }
+
+    /// GoogleAppMeasurement stores its own copy of the debug bit.
+    private static func writeMeasurementDebugFlag(_ enabled: Bool) {
+        guard let cls = NSClassFromString("APMUserDefaults") else { return }
+        let shared = (cls as AnyObject).perform(NSSelectorFromString("sharedUserDefaults"))?
+            .takeUnretainedValue() as? UserDefaults
+        shared?.set(enabled, forKey: "/google/measurement/debug_mode")
+        shared?.synchronize()
+    }
+}
+
 final class AppDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         // Firebase first (Crashlytics, Analytics, Remote Config, Messaging, In-App Messaging).
+        FirebaseDebugView.prepare()
         #if DEBUG
-        // DebugView uploads events immediately. Scheme launch args only apply when
-        // Xcode starts the app; persist the same flags so a home-screen launch of a
-        // Debug build still appears in Firebase Console › Analytics › DebugView.
-        UserDefaults.standard.set(true, forKey: "/google/firebase/debug_mode")
-        UserDefaults.standard.set(true, forKey: "/google/measurement/debug_mode")
         // Leftover EXT1/EXT2 bisect modes skip heartbeat and in-app Stop, so a
         // capture can end without ever being collected into the gallery.
         AppGroup.defaults.set(0, forKey: SharedKeys.extensionDebugMode)
@@ -21,6 +52,10 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         Crashlytics.crashlytics().setCrashlyticsCollectionEnabled(true)
         Crashlytics.crashlytics().setCustomValue(AppConfig.version, forKey: "app_version_build")
         AppAnalytics.start()
+        #if DEBUG
+        AppAnalytics.log("debug_view_ready", ["source": "app_launch"])
+        print("[Firebase] DebugView enabled — open Firebase Console › Analytics › DebugView")
+        #endif
         RemoteConfigManager.shared.start()
         AdjustTracker.start()
         PushManager.shared.configure(application: application)
@@ -64,6 +99,11 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 @main
 struct ScreenRecProApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
+
+    init() {
+        // Persist DebugView flags before any Firebase SDK reads UserDefaults.
+        FirebaseDebugView.prepare()
+    }
 
     var body: some Scene {
         WindowGroup {

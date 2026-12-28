@@ -334,6 +334,10 @@ struct HomeView: View {
                     rec.notice = "FCM copied: \(short)"
                 }
             }
+            debugChip(title: "DV") {
+                AppAnalytics.log("debug_view_ping", ["source": "home_chip"])
+                rec.notice = "DebugView on — Firebase Console › Analytics › DebugView. Kill and reopen once if the device is missing."
+            }
             #endif
             Spacer()
             Button { SoundFx.tick(); AppAnalytics.tap("btn_settings"); tabEntry = "top_bar"; tab = .settings } label: {
