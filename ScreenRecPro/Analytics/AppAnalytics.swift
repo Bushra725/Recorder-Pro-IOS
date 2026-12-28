@@ -122,7 +122,6 @@ enum AppAnalytics {
                            entryMethod: String, feature: String) {
         log(AnalyticsEventScreenView, [
             AnalyticsParameterScreenName: name,
-            "screen_name": name,
             AnalyticsParameterScreenClass: screenClass,
             "previous_screen": previousScreen,
             "entry_method": entryMethod,
