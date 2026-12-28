@@ -71,6 +71,30 @@ final class AdsManager: NSObject, ObservableObject {
 
     /// Safe to call repeatedly (splash, every foreground) until the SDK runs.
     func start() {
+        Task { await startAfterRemoteConfig() }
+    }
+
+    /// Remote Config kill switch changed: stop loads when ads are off, start
+    /// the SDK when they are turned back on.
+    func remoteConfigDidChange() {
+        if !rc.adsEnabled {
+            retryTasks.values.forEach { $0.cancel() }
+            retryTasks.removeAll()
+            retryAttempts.removeAll()
+            interstitials.removeAll()
+            rewarded = nil
+            rewardedInterstitial = nil
+            appOpen = nil
+            appOpenLoadedAt = nil
+            return
+        }
+        if sdkReady { preload() }
+        else { start() }
+    }
+
+    private func startAfterRemoteConfig() async {
+        if !rc.ready { _ = await rc.fetch() }
+        guard rc.adsEnabled else { return }
         guard !sdkReady, !consentFlowRunning else { return }
         consentFlowRunning = true
 
@@ -480,8 +504,7 @@ final class AdsManager: NSObject, ObservableObject {
 
     func showAppOpenIfAvailable(placement: String = "app_resume", onDone: @escaping () -> Void = {}) {
         if Prefs.shared.hasProAccess { onDone(); return }
-        guard rc.appOpenEnabled else {
-            AppAnalytics.ad(status: "skipped_disabled", format: "app_open", placement: placement, unitId: AdConfig.appOpen)
+        guard rc.adsEnabled, rc.appOpenEnabled else {
             onDone(); return
         }
         if placement.hasPrefix("app_launch"), !rc.appOpenShowOnLaunch { onDone(); return }
@@ -589,8 +612,7 @@ final class AdsManager: NSObject, ObservableObject {
 
     /// `completion(true)` only when the SDK reported the reward.
     func showRewarded(placement: String = "paywall_reward_button", completion: @escaping (Bool) -> Void) {
-        guard sdkReady, rc.rewardedEnabled || rc.rewardedInterstitialEnabled else {
-            AppAnalytics.ad(status: "skipped_disabled", format: "rewarded", placement: placement)
+        guard sdkReady, rc.adsEnabled, rc.rewardedEnabled || rc.rewardedInterstitialEnabled else {
             completion(false); return
         }
         // If nothing is cached yet, kick a load and wait briefly instead of failing immediately.

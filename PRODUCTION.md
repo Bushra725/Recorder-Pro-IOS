@@ -24,7 +24,7 @@ All keys are read by `RemoteConfigManager`; defaults below ship in the app.
 
 | Key | Type | Default | Used by |
 |---|---|---|---|
-| `ads_enabled` | Boolean | `true` | Global kill switch — every format |
+| `ads_enabled` | Boolean | `true` | Global kill switch — every format. When `false`, the SDK does not start and `custom_ads` is not logged |
 | `app_open_enabled` | Boolean | `true` | App-open ad |
 | `banner_enabled` | Boolean | `true` | Home + editor banners |
 | `native_enabled` | Boolean | `true` | Settings native card |
@@ -80,7 +80,7 @@ Implementation: `ScreenRecPro/Analytics/AppAnalytics.swift` (events), `ScreenTra
 | `feature_start` | feature_category, source_screen | opening a tool (Router) / starting a recording / screenshot |
 | `feature_step_progress` | feature_category, step_number, step_name (+ capture settings on `recording_started`) | file_selected → processing_started / record_requested → broadcast_picker_shown → recording_started |
 | `feature_complete` | feature_category, status, duration_sec, error_reason, data_size_mb, output_action, data_types, item_count | export saved / recording saved / cancelled / failed |
-| `custom_ads` | placement, ad_status, ad_format, screen_name, feature_category, ad_network, error_code (+ ad_unit, elapsed_ms) | requested, loaded, load_failed, shown, impression, not_ready, show_failed, clicked, dismissed, reward_earned, skipped_* |
+| `custom_ads` | placement, ad_status, ad_format, screen_name, feature_category, ad_network, error_code (+ ad_unit, elapsed_ms) | requested, loaded, load_failed, shown, impression, not_ready, show_failed, clicked, dismissed, reward_earned, skipped_* — suppressed entirely while Remote Config `ads_enabled` is false |
 | `permission_event` | permission_type, permission_status, screen_name, feature_category, trigger_source, request_attempt, popup_type | ATT, UMP consent, microphone, camera, photos (storage_media), notifications |
 | `tutorial_begin` | onboarding_type | after splash `screen_exit`, with the first onboarding panel |
 | `onboarding_step` | step_number, step_name, user_action, time_spent_sec | once per visible panel (`onboarding_screen_1` …); that panel also logs `screen_view` / `screen_exit` |

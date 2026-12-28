@@ -79,13 +79,13 @@ final class RemoteConfigManager: ObservableObject {
 
     // MARK: - Ads
 
-    var adsEnabled: Bool { rc[Key.adsEnabled].boolValue }
-    var appOpenEnabled: Bool { adsEnabled && rc[Key.appOpenEnabled].boolValue }
-    var bannerEnabled: Bool { adsEnabled && rc[Key.bannerEnabled].boolValue }
-    var nativeEnabled: Bool { adsEnabled && rc[Key.nativeEnabled].boolValue }
-    var interstitialEnabled: Bool { adsEnabled && rc[Key.interstitialEnabled].boolValue }
-    var rewardedEnabled: Bool { adsEnabled && rc[Key.rewardedEnabled].boolValue }
-    var rewardedInterstitialEnabled: Bool { adsEnabled && rc[Key.rewardedInterstitialEnabled].boolValue }
+    var adsEnabled: Bool { bool(Key.adsEnabled) }
+    var appOpenEnabled: Bool { adsEnabled && bool(Key.appOpenEnabled) }
+    var bannerEnabled: Bool { adsEnabled && bool(Key.bannerEnabled) }
+    var nativeEnabled: Bool { adsEnabled && bool(Key.nativeEnabled) }
+    var interstitialEnabled: Bool { adsEnabled && bool(Key.interstitialEnabled) }
+    var rewardedEnabled: Bool { adsEnabled && bool(Key.rewardedEnabled) }
+    var rewardedInterstitialEnabled: Bool { adsEnabled && bool(Key.rewardedInterstitialEnabled) }
 
     /// Show an interstitial on every N-th feature exit.
     var interstitialExitInterval: Int { max(1, int(Key.interstitialExitInterval)) }
@@ -97,7 +97,7 @@ final class RemoteConfigManager: ObservableObject {
 
     var appOpenCooldownSeconds: TimeInterval { TimeInterval(max(0, int(Key.appOpenCooldownSeconds))) }
     var appOpenMaxAge: TimeInterval { TimeInterval(max(1, int(Key.appOpenMaxAgeHours))) * 3600 }
-    var appOpenShowOnLaunch: Bool { rc[Key.appOpenShowOnLaunch].boolValue }
+    var appOpenShowOnLaunch: Bool { bool(Key.appOpenShowOnLaunch) }
     var appOpenLaunchWindowSeconds: TimeInterval { TimeInterval(max(0, int(Key.appOpenLaunchWindowSeconds))) }
 
     var adRetryBaseSeconds: TimeInterval { TimeInterval(max(1, int(Key.adRetryBaseSeconds))) }
@@ -115,8 +115,19 @@ final class RemoteConfigManager: ObservableObject {
     var rewardAdsNeeded: Int { max(1, int(Key.rewardAdsNeeded)) }
     var rewardUnlockHours: Int { max(1, int(Key.rewardUnlockHours)) }
     var minAppVersion: String { rc[Key.minAppVersion].stringValue }
-    var paywallSoftPrompt: Bool { rc[Key.paywallSoftPrompt].boolValue }
+    var paywallSoftPrompt: Bool { bool(Key.paywallSoftPrompt) }
     var pushPromptDelaySeconds: TimeInterval { TimeInterval(max(0, int(Key.pushPromptDelaySeconds))) }
+
+    /// Firebase Console values are often stored as strings. `boolValue` on a
+    /// string `"false"` can stay true if the in-app default was Boolean true,
+    /// which would ignore an `ads_enabled = false` kill switch.
+    private func bool(_ key: String) -> Bool {
+        let value = rc[key]
+        let text = value.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if ["false", "0", "no", "off", "n"].contains(text) { return false }
+        if ["true", "1", "yes", "on", "y", "t"].contains(text) { return true }
+        return value.boolValue
+    }
 
     /// Firebase Console values are often stored as strings. `numberValue` on a
     /// string parameter returns 0, which would silently ignore the live
@@ -150,6 +161,7 @@ final class RemoteConfigManager: ObservableObject {
                 Task { @MainActor in
                     self?.revision &+= 1
                     AppAnalytics.log("remote_config_updated", ["keys": update?.updatedKeys.sorted().joined(separator: ",") ?? ""])
+                    AdsManager.shared.remoteConfigDidChange()
                 }
             }
         }
@@ -164,6 +176,7 @@ final class RemoteConfigManager: ObservableObject {
                 revision &+= 1
             }
             ready = true
+            AdsManager.shared.remoteConfigDidChange()
             return true
         } catch {
             ready = true // still usable via defaults

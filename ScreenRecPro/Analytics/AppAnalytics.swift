@@ -215,6 +215,10 @@ enum AppAnalytics {
         if !unitId.isEmpty { p["ad_unit"] = unitId }
         if let elapsedMs { p["elapsed_ms"] = max(0, elapsedMs) }
         if status == "shown" || status == "clicked" { ScreenTracker.shared.recordAction("viewed_ad") }
+        // Remote Config `ads_enabled = false` must silence ad telemetry as well
+        // as ad requests. Otherwise DebugView fills with custom_ads after the
+        // kill switch is published.
+        guard RemoteConfigManager.shared.adsEnabled else { return }
         log("custom_ads", p)
     }
 

@@ -24,6 +24,7 @@ struct AdBanner: View {
                 BannerContainer(unitID: slot == .home ? AdConfig.banner1 : AdConfig.banner2,
                                 placement: slot == .home ? "home_bottom_banner" : "editor_bottom_banner",
                                 width: geo.size.width, loaded: $loaded)
+                    .id(slot == .home ? "home_banner" : "editor_banner")
             }
         }
         .frame(height: enabled && loaded ? 60 : 0)
@@ -80,7 +81,7 @@ private struct BannerContainer: UIViewRepresentable {
         init(loaded: Binding<Bool>) { self.loaded = loaded }
 
         func request() {
-            guard let banner else { return }
+            guard let banner, RemoteConfigManager.shared.bannerEnabled, !Prefs.shared.hasProAccess else { return }
             requestedAt = Date()
             AppAnalytics.ad(status: "requested", format: "banner", placement: placement, unitId: unitID)
             banner.load(Request())
