@@ -7,6 +7,13 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         // Firebase first (Crashlytics, Analytics, Remote Config, Messaging, In-App Messaging).
+        #if DEBUG
+        // DebugView uploads events immediately. Scheme launch args only apply when
+        // Xcode starts the app; persist the same flags so a home-screen launch of a
+        // Debug build still appears in Firebase Console › Analytics › DebugView.
+        UserDefaults.standard.set(true, forKey: "/google/firebase/debug_mode")
+        UserDefaults.standard.set(true, forKey: "/google/measurement/debug_mode")
+        #endif
         FirebaseApp.configure()
         Crashlytics.crashlytics().setCrashlyticsCollectionEnabled(true)
         Crashlytics.crashlytics().setCustomValue(AppConfig.version, forKey: "app_version_build")

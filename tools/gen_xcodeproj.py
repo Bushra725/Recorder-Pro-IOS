@@ -431,6 +431,12 @@ scheme = f'''<?xml version="1.0" encoding="UTF-8"?>
       </BuildableProductRunnable>
       <StoreKitConfigurationFileReference identifier = "../../ScreenRecPro/Resources/ScreenRecPro.storekit">
       </StoreKitConfigurationFileReference>
+      <CommandLineArguments>
+         <CommandLineArgument
+            argument = "-FIRDebugEnabled"
+            isEnabled = "YES">
+         </CommandLineArgument>
+      </CommandLineArguments>
    </LaunchAction>
    <ProfileAction buildConfiguration = "Release" shouldUseLaunchSchemeArgsEnv = "YES" savedToolIdentifier = "" useCustomWorkingDirectory = "NO" debugDocumentVersioning = "YES">
    </ProfileAction>
