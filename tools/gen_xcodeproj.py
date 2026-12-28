@@ -106,6 +106,7 @@ all_files = sorted(set(
      "ScreenRecPro/Resources/PrivacyInfo.xcprivacy", "ScreenRecPro/Resources/ScreenRecPro.storekit",
      "ScreenRecBroadcast/PrivacyInfo.xcprivacy",
      "ScreenRecPro/Info.plist", "ScreenRecPro/ScreenRecPro.entitlements",
+     "ScreenRecPro/ScreenRecProRelease.entitlements",
      "ScreenRecBroadcast/Info.plist", "ScreenRecBroadcast/ScreenRecBroadcast.entitlements",
      "ScreenRecBroadcast/ExceptionCatcher.h", "ScreenRecBroadcast/ScreenRecBroadcast-Bridging-Header.h",
      "ScreenRecLiveActivity/Info.plist", "ScreenRecLiveActivity/ScreenRecLiveActivity.entitlements"]))
@@ -211,7 +212,11 @@ def target_settings(t, spec, cfg):
     s = {
         "CODE_SIGN_STYLE": "Automatic",
         "DEVELOPMENT_TEAM": "",
-        "CODE_SIGN_ENTITLEMENTS": spec["ent"],
+        "CODE_SIGN_ENTITLEMENTS": (
+            "ScreenRecPro/ScreenRecProRelease.entitlements"
+            if t == "ScreenRecPro" and cfg == "Release"
+            else spec["ent"]
+        ),
         "INFOPLIST_FILE": spec["plist"],
         "GENERATE_INFOPLIST_FILE": "NO",
         "PRODUCT_BUNDLE_IDENTIFIER": spec["bundle"],
@@ -234,7 +239,6 @@ def target_settings(t, spec, cfg):
             "OTHER_LDFLAGS": "$(inherited) -ObjC",
             # Crashlytics' run script reads the dSYM and Info.plist outside the sandbox.
             "ENABLE_USER_SCRIPT_SANDBOXING": "NO",
-            "APS_ENVIRONMENT": "development" if cfg == "Debug" else "production",
         })
     else:
         s.update({
@@ -372,7 +376,16 @@ for t, spec in targets.items():
         "".join(f"{d}, " for d in deps) + f"); name = {t}; packageProductDependencies = ({pkgdeps}); "
         f"productName = {t}; productReference = {oid('product', t)}; productType = {q(spec['type'])}; }}")
 
-target_attrs = "".join(f"{oid('target', t)} = {{CreatedOnToolsVersion = 16.0; }}; " for t in targets)
+target_attrs = "".join(
+    (
+        f"{oid('target', t)} = {{CreatedOnToolsVersion = 16.0; "
+        "SystemCapabilities = {com.apple.ApplicationGroups.iOS = {enabled = 1; }; "
+        "com.apple.Push = {enabled = 1; }; }; }; "
+        if t == "ScreenRecPro"
+        else f"{oid('target', t)} = {{CreatedOnToolsVersion = 16.0; }}; "
+    )
+    for t in targets
+)
 add(oid("project"),
     "{isa = PBXProject; attributes = {BuildIndependentTargetsInParallel = 1; LastSwiftUpdateCheck = 1600; "
     f"LastUpgradeCheck = 1600; TargetAttributes = {{{target_attrs}}}; }}; "

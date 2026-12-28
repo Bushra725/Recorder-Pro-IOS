@@ -46,6 +46,11 @@
 	</array>
 	<key>FirebaseMessagingAutoInitEnabled</key>
 	<true/>
+	<!-- SwiftUI + UIApplicationDelegateAdaptor: Firebase 12 swizzling never
+	     delivers the APNs token callback, so FCM never maps a device token.
+	     AppDelegate forwards the token and notification payloads manually. -->
+	<key>FirebaseAppDelegateProxyEnabled</key>
+	<false/>
 	<key>FirebaseInAppMessagingAutomaticDataCollectionEnabled</key>
 	<true/>
 	<!-- Deep links from push / In-App Messaging: screenrecpro://paywall|record|edit|settings -->

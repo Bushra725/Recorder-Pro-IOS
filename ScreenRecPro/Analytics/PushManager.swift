@@ -168,12 +168,20 @@ final class PushManager: NSObject {
     private(set) var apnsError: String?
 
     func didRegister(deviceToken: Data) {
-        // `.unknown` lets FCM pick sandbox vs production from the signed
-        // provisioning profile. Hard-coding `.sandbox` breaks TestFlight.
-        Messaging.messaging().setAPNSToken(deviceToken, type: .unknown)
+        // Proxy swizzling is off for SwiftUI, so FCM only learns the APNs
+        // token here. Debug builds talk to sandbox APNs; Release/TestFlight
+        // talk to production.
+        #if DEBUG
+        Messaging.messaging().setAPNSToken(deviceToken, type: .sandbox)
+        #else
+        Messaging.messaging().setAPNSToken(deviceToken, type: .prod)
+        #endif
         apnsTokenHex = deviceToken.map { String(format: "%02x", $0) }.joined()
         apnsError = nil
         refreshFCMTokenIfPossible()
+        #if DEBUG
+        print("[APNs] token: \(apnsTokenHex ?? "")")
+        #endif
     }
 
     private func refreshFCMTokenIfPossible() {
@@ -194,6 +202,12 @@ final class PushManager: NSObject {
         apnsError = error.localizedDescription
         AppAnalytics.appError(category: "push_error", code: "APNS_REGISTER_\((error as NSError).code)",
                               message: error.localizedDescription, trigger: "auto_on_launch")
+        #if DEBUG
+        print("[APNs] register failed: \(error.localizedDescription)")
+        Task { @MainActor in
+            RecordingController.shared.notice = "Push APNs failed: \(error.localizedDescription)"
+        }
+        #endif
     }
 
     // MARK: - Debug helpers (home top-bar chip)

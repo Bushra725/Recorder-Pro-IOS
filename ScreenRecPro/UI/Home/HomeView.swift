@@ -108,6 +108,7 @@ struct HomeView: View {
             // Returning users skip onboarding: start consent after home screen_view.
             AdsManager.shared.markLaunchScreensReady()
             PushManager.shared.applicationDidBecomeActive()
+            PushManager.shared.requestAuthorizationIfNeeded(after: RemoteConfigManager.shared.pushPromptDelaySeconds)
             if !prefs.firstRecordPromptShown && prefs.totalRecordings == 0 { showFirstPrompt = true }
         }
         .onChange(of: post.lastVideo == nil) { dismissed in
@@ -326,16 +327,7 @@ struct HomeView: View {
                 }
             }
             debugChip(title: "FCM") {
-                let token = PushManager.shared.fcmToken
-                    ?? UserDefaults.standard.string(forKey: "fcm_token")
-                    ?? ""
-                if token.isEmpty {
-                    rec.notice = "FCM token not ready"
-                } else {
-                    UIPasteboard.general.string = token
-                    let short = token.count > 12 ? String(token.prefix(8)) + "…" : token
-                    rec.notice = "FCM copied: \(short)"
-                }
+                PushManager.shared.debugReport { rec.notice = $0 }
             }
             debugChip(title: "DV") {
                 AppAnalytics.log("debug_view_ping", ["source": "home_chip"])
