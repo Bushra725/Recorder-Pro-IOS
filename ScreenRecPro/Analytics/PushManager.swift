@@ -41,10 +41,28 @@ final class PushManager: NSObject {
 
     func configure(application: UIApplication) {
         UNUserNotificationCenter.current().delegate = self
+        Messaging.messaging().isAutoInitEnabled = true
         Messaging.messaging().delegate = self
+        InAppMessaging.inAppMessaging().automaticDataCollectionEnabled = true
         InAppMessaging.inAppMessaging().delegate = self
         InAppMessaging.inAppMessaging().messageDisplaySuppressed = false
+        // Installation ID must exist before a console "Test on device" campaign
+        // can target this phone. Fetching it at launch also wakes FIAM.
+        fetchInstallationID { _ in }
         application.registerForRemoteNotifications()
+        refreshFCMTokenIfPossible()
+    }
+
+    /// SwiftUI can miss the first APNs callback; re-register whenever the app
+    /// is active so FCM and In-App Messaging both see a live foreground session.
+    func applicationDidBecomeActive() {
+        InAppMessaging.inAppMessaging().messageDisplaySuppressed = false
+        UIApplication.shared.registerForRemoteNotifications()
+        refreshFCMTokenIfPossible()
+    }
+
+    func handleRemoteNotification(_ userInfo: [AnyHashable: Any]) {
+        _ = Messaging.messaging().appDidReceiveMessage(userInfo)
     }
 
     /// Ask for the notification permission once (sheet: `permission_event`,
@@ -81,6 +99,11 @@ final class PushManager: NSObject {
             DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self] in
                 Task { @MainActor in self?.requestWhenQuiet(retriesLeft: retriesLeft - 1) }
             }
+        } else if UIApplication.shared.applicationState == .active {
+            // Consent / ATT can keep a presented controller around longer than
+            // the retry window. Ask anyway once the app is in the foreground
+            // so push is not left permanently unauthorised.
+            requestAuthorizationNow()
         }
     }
 
@@ -123,12 +146,18 @@ final class PushManager: NSObject {
                         AppAnalytics.appError(category: "push_error", code: "UN_AUTH_\((error as NSError).code)",
                                               message: error.localizedDescription, trigger: "auto_on_launch")
                     }
-                    DispatchQueue.main.async { UIApplication.shared.registerForRemoteNotifications() }
+                    DispatchQueue.main.async {
+                        UIApplication.shared.registerForRemoteNotifications()
+                        self.refreshFCMTokenIfPossible()
+                    }
                 }
             case .denied:
                 break
             default:
-                DispatchQueue.main.async { UIApplication.shared.registerForRemoteNotifications() }
+                DispatchQueue.main.async {
+                    UIApplication.shared.registerForRemoteNotifications()
+                    self.refreshFCMTokenIfPossible()
+                }
             }
         }
     }
@@ -139,13 +168,22 @@ final class PushManager: NSObject {
     private(set) var apnsError: String?
 
     func didRegister(deviceToken: Data) {
-        Messaging.messaging().apnsToken = deviceToken
+        // `.unknown` lets FCM pick sandbox vs production from the signed
+        // provisioning profile. Hard-coding `.sandbox` breaks TestFlight.
+        Messaging.messaging().setAPNSToken(deviceToken, type: .unknown)
         apnsTokenHex = deviceToken.map { String(format: "%02x", $0) }.joined()
         apnsError = nil
-        // The FCM token can only be minted once APNs has answered.
+        refreshFCMTokenIfPossible()
+    }
+
+    private func refreshFCMTokenIfPossible() {
         Messaging.messaging().token { [weak self] token, error in
-            if let token, !token.isEmpty { self?.fcmToken = token; UserDefaults.standard.set(token, forKey: "fcm_token") }
-            if let error {
+            if let token, !token.isEmpty {
+                self?.fcmToken = token
+                UserDefaults.standard.set(token, forKey: "fcm_token")
+            }
+            // Token fetch fails until APNs has answered; that is expected at launch.
+            if let error, self?.apnsTokenHex != nil {
                 AppAnalytics.appError(category: "push_error", code: "FCM_TOKEN_\((error as NSError).code)",
                                       message: error.localizedDescription, trigger: "auto_on_launch")
             }

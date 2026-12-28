@@ -85,6 +85,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
                      didReceiveRemoteNotification userInfo: [AnyHashable: Any],
                      fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void) {
         // Silent / data-only pushes (e.g. "refresh remote config").
+        PushManager.shared.handleRemoteNotification(userInfo)
         Task { @MainActor in RemoteConfigManager.shared.refreshIfStale() }
         completionHandler(.newData)
     }
@@ -148,6 +149,7 @@ struct RootView: View {
                 PostProcessor.shared.collect()
                 MediaLibrary.shared.reload()
                 RemoteConfigManager.shared.refreshIfStale()
+                PushManager.shared.applicationDidBecomeActive()
                 // Consent / ATT may have been interrupted (no network, app
                 // backgrounded under the prompt): finish it on the next foreground.
                 if stage != .splash { AdsManager.shared.start() }

@@ -44,6 +44,10 @@
 	<array>
 		<string>remote-notification</string>
 	</array>
+	<key>FirebaseMessagingAutoInitEnabled</key>
+	<true/>
+	<key>FirebaseInAppMessagingAutomaticDataCollectionEnabled</key>
+	<true/>
 	<!-- Deep links from push / In-App Messaging: screenrecpro://paywall|record|edit|settings -->
 	<key>CFBundleURLTypes</key>
 	<array>

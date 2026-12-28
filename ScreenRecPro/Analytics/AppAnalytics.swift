@@ -105,6 +105,11 @@ enum AppAnalytics {
             default: cleaned[key] = String(String(describing: v).prefix(100))
             }
         }
+        // Every event carries the visible screen. Firebase otherwise attaches
+        // the last `screen_view`, which left `tutorial_begin` tagged as splash.
+        if cleaned["screen_name"] == nil {
+            cleaned["screen_name"] = ScreenTracker.shared.currentScreen
+        }
         Analytics.logEvent(String(name.prefix(40)), parameters: cleaned.isEmpty ? nil : cleaned)
         #if DEBUG
         print("[GA4] \(name) \(cleaned)")
@@ -117,6 +122,7 @@ enum AppAnalytics {
                            entryMethod: String, feature: String) {
         log(AnalyticsEventScreenView, [
             AnalyticsParameterScreenName: name,
+            "screen_name": name,
             AnalyticsParameterScreenClass: screenClass,
             "previous_screen": previousScreen,
             "entry_method": entryMethod,
@@ -300,8 +306,11 @@ enum AppAnalytics {
 
     // MARK: - Onboarding
 
-    static func tutorialBegin(type: String = "first_launch_intro") {
-        log(AnalyticsEventTutorialBegin, ["onboarding_type": type])
+    static func tutorialBegin(type: String = "first_launch_intro", screen: String? = nil) {
+        log(AnalyticsEventTutorialBegin, [
+            "onboarding_type": type,
+            "screen_name": screen ?? ScreenTracker.shared.currentScreen
+        ])
     }
 
     /// - action: viewed, next_clicked, swiped, skipped
@@ -310,13 +319,18 @@ enum AppAnalytics {
             "step_number": step,
             "step_name": name,
             "user_action": action,
-            "time_spent_sec": max(0, timeSpentSec)
+            "time_spent_sec": max(0, timeSpentSec),
+            "screen_name": Screen.onboardingPage(step)
         ])
     }
 
     /// - type: completed_all_steps, skipped_early
     static func tutorialComplete(type: String, totalSec: Int) {
-        log(AnalyticsEventTutorialComplete, ["completion_type": type, "total_time_sec": max(0, totalSec)])
+        log(AnalyticsEventTutorialComplete, [
+            "completion_type": type,
+            "total_time_sec": max(0, totalSec),
+            "screen_name": ScreenTracker.shared.currentScreen
+        ])
     }
 
     // MARK: - Subscription / monetisation

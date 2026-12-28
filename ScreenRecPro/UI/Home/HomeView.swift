@@ -107,6 +107,7 @@ struct HomeView: View {
             PostProcessor.shared.collect()
             // Returning users skip onboarding: start consent after home screen_view.
             AdsManager.shared.markLaunchScreensReady()
+            PushManager.shared.applicationDidBecomeActive()
             if !prefs.firstRecordPromptShown && prefs.totalRecordings == 0 { showFirstPrompt = true }
         }
         .onChange(of: post.lastVideo == nil) { dismissed in

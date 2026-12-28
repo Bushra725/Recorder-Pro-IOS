@@ -106,6 +106,8 @@ struct OnboardingView: View {
             guard visibleStep == 0 else { return }
             startedAt = Date()
             showStep(0, entry: "cold_launch", beginsTutorial: true)
+            // Window is on screen; allow any pending In-App Message to render.
+            PushManager.shared.applicationDidBecomeActive()
         }
         .onDisappear {
             leaveVisibleStep()
@@ -145,22 +147,25 @@ struct OnboardingView: View {
     }
 
     /// Shows one panel with that panel's own `screen_name`:
-    /// first page: tutorial_begin → screen_view → onboarding_step → permissions
+    /// first page: screen_view → tutorial_begin → onboarding_step → permissions
     /// later pages: screen_exit(previous) → screen_view → onboarding_step
+    /// `screen_view` comes first so `tutorial_begin.screen_name` is the
+    /// onboarding panel, not the splash screen that was showing before.
     private func showStep(_ index: Int, entry: String, beginsTutorial: Bool) {
         let step = index + 1
+        let screen = AppAnalytics.Screen.onboardingPage(step)
         if visibleStep != 0, visibleStep != step {
             ScreenTracker.shared.exit(AppAnalytics.Screen.onboardingPage(visibleStep), exitType: "auto")
         }
         visibleStep = step
         pageEnteredAt = Date()
-        if beginsTutorial {
-            AppAnalytics.tutorialBegin(type: "first_launch_intro")
-        }
-        ScreenTracker.shared.enter(AppAnalytics.Screen.onboardingPage(step),
+        ScreenTracker.shared.enter(screen,
                                    screenClass: "Onboarding.\(stepNames[index])",
                                    feature: AppAnalytics.Feature.navigation,
                                    entryMethod: entry)
+        if beginsTutorial {
+            AppAnalytics.tutorialBegin(type: "first_launch_intro", screen: screen)
+        }
         AppAnalytics.onboardingStep(step: step, name: stepNames[index], action: "viewed", timeSpentSec: 0)
         if beginsTutorial {
             // Consent / ATT after this panel is on screen, so permission_event

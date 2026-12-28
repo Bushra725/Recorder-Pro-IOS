@@ -75,7 +75,7 @@ targets = {
 }
 
 packages = {
-    "firebase-ios-sdk": ("https://github.com/firebase/firebase-ios-sdk.git", "12.0.0",
+    "firebase-ios-sdk": ("https://github.com/firebase/firebase-ios-sdk.git", "12.19.0",
                          ["FirebaseCore", "FirebaseCrashlytics", "FirebaseAnalytics", "FirebaseRemoteConfig",
                           "FirebaseMessaging", "FirebaseInAppMessaging-Beta", "FirebaseInstallations"]),
     "swift-package-manager-google-mobile-ads": (
@@ -234,6 +234,7 @@ def target_settings(t, spec, cfg):
             "OTHER_LDFLAGS": "$(inherited) -ObjC",
             # Crashlytics' run script reads the dSYM and Info.plist outside the sandbox.
             "ENABLE_USER_SCRIPT_SANDBOXING": "NO",
+            "APS_ENVIRONMENT": "development" if cfg == "Debug" else "production",
         })
     else:
         s.update({
