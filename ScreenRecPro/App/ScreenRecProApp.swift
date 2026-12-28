@@ -172,10 +172,10 @@ struct RootView: View {
     }
 
     private func finishSplash() {
-        // Leave splash before the next root appears so GA4 sees
-        // screen_view(splash) → screen_exit(splash) → tutorial_begin.
+        // Splash must fully close in GA4 before onboarding or consent:
+        // screen_view(splash) → screen_exit(splash) → onboarding screen_view.
+        // UMP / ATT start only after that next screen is visible.
         ScreenTracker.shared.exit(AppAnalytics.Screen.splash, exitType: "auto")
-        AdsManager.shared.start()
         if !prefs.onboardingDone {
             stage = .onboarding
         } else {

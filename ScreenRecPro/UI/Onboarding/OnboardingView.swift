@@ -106,6 +106,9 @@ struct OnboardingView: View {
             guard visibleStep == 0 else { return }
             startedAt = Date()
             showStep(0, entry: "cold_launch", beginsTutorial: true)
+            // Consent / ATT after onboarding_screen_1 is on screen, so
+            // permission_event lands between that screen_view and screen_exit.
+            AdsManager.shared.start()
         }
         .onDisappear {
             leaveVisibleStep()

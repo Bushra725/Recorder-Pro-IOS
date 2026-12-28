@@ -40,12 +40,13 @@ Edited
 Cold launch (first run)
 ```
 screen_view(splash_screen, previous=none, entry=cold_launch)
-permission_event(ad_consent, prompt_shown → granted/not_required, popup=consent_form)   ← UMP
-permission_event(app_tracking, prompt_shown → granted/denied)                             ← ATT
 screen_exit(splash_screen, auto)
 screen_view(onboarding_screen_1) · tutorial_begin(first_launch_intro)
 onboarding_step(1, language_select, viewed)
-screen_exit(onboarding_screen_1) → screen_view(onboarding_screen_2) → onboarding_step(2, …)  … one panel at a time
+permission_event(ad_consent, prompt_shown → granted/not_required, popup=consent_form)   ← UMP
+permission_event(app_tracking, prompt_shown → granted/denied)                             ← ATT
+screen_exit(onboarding_screen_1)
+screen_view(onboarding_screen_2) → onboarding_step(2, …) → screen_exit(onboarding_screen_2)  … one panel at a time
 tutorial_complete(completed_all_steps|skipped_early, total_time_sec)
 screen_exit(onboarding_screen_n)
 screen_view(home_dashboard, previous=onboarding_screen_n)
