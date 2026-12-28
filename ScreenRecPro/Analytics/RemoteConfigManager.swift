@@ -79,7 +79,14 @@ final class RemoteConfigManager: ObservableObject {
 
     // MARK: - Ads
 
-    var adsEnabled: Bool { bool(Key.adsEnabled) }
+    var adsEnabled: Bool { Self.adsEnabledNow }
+
+    /// Ad SDK callbacks and `AppAnalytics.ad` are not MainActor-isolated, so
+    /// they cannot read the instance `adsEnabled` property. Remote Config
+    /// itself is safe to query from any thread.
+    nonisolated static var adsEnabledNow: Bool {
+        parseBool(RemoteConfig.remoteConfig()["ads_enabled"], defaultIfEmpty: true)
+    }
     var appOpenEnabled: Bool { adsEnabled && bool(Key.appOpenEnabled) }
     var bannerEnabled: Bool { adsEnabled && bool(Key.bannerEnabled) }
     var nativeEnabled: Bool { adsEnabled && bool(Key.nativeEnabled) }
@@ -122,10 +129,18 @@ final class RemoteConfigManager: ObservableObject {
     /// string `"false"` can stay true if the in-app default was Boolean true,
     /// which would ignore an `ads_enabled = false` kill switch.
     private func bool(_ key: String) -> Bool {
-        let value = rc[key]
+        Self.parseBool(rc[key], defaultIfEmpty: false)
+    }
+
+    nonisolated private static func parseBool(_ value: RemoteConfigValue, defaultIfEmpty: Bool) -> Bool {
         let text = value.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         if ["false", "0", "no", "off", "n"].contains(text) { return false }
         if ["true", "1", "yes", "on", "y", "t"].contains(text) { return true }
+        if text.isEmpty {
+            // Boolean false often has an empty stringValue; trust boolValue once
+            // a default or remote value exists. `.static` means nothing is set yet.
+            return value.source == .static ? defaultIfEmpty : value.boolValue
+        }
         return value.boolValue
     }
 

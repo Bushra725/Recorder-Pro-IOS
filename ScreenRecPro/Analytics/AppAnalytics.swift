@@ -218,7 +218,7 @@ enum AppAnalytics {
         // Remote Config `ads_enabled = false` must silence ad telemetry as well
         // as ad requests. Otherwise DebugView fills with custom_ads after the
         // kill switch is published.
-        guard RemoteConfigManager.shared.adsEnabled else { return }
+        guard RemoteConfigManager.adsEnabledNow else { return }
         log("custom_ads", p)
     }
 
