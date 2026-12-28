@@ -87,9 +87,19 @@ final class RemoteConfigManager: ObservableObject {
     nonisolated static var adsEnabledNow: Bool {
         parseBool(RemoteConfig.remoteConfig()["ads_enabled"], defaultIfEmpty: true)
     }
+
+    /// Banner/native SDK callbacks and UIViewRepresentable coordinators are
+    /// not MainActor-isolated, so they cannot read the instance flags.
+    nonisolated static var bannerEnabledNow: Bool {
+        adsEnabledNow && parseBool(RemoteConfig.remoteConfig()["banner_enabled"], defaultIfEmpty: true)
+    }
+    nonisolated static var nativeEnabledNow: Bool {
+        adsEnabledNow && parseBool(RemoteConfig.remoteConfig()["native_enabled"], defaultIfEmpty: true)
+    }
+
     var appOpenEnabled: Bool { adsEnabled && bool(Key.appOpenEnabled) }
-    var bannerEnabled: Bool { adsEnabled && bool(Key.bannerEnabled) }
-    var nativeEnabled: Bool { adsEnabled && bool(Key.nativeEnabled) }
+    var bannerEnabled: Bool { Self.bannerEnabledNow }
+    var nativeEnabled: Bool { Self.nativeEnabledNow }
     var interstitialEnabled: Bool { adsEnabled && bool(Key.interstitialEnabled) }
     var rewardedEnabled: Bool { adsEnabled && bool(Key.rewardedEnabled) }
     var rewardedInterstitialEnabled: Bool { adsEnabled && bool(Key.rewardedInterstitialEnabled) }

@@ -81,7 +81,7 @@ private struct BannerContainer: UIViewRepresentable {
         init(loaded: Binding<Bool>) { self.loaded = loaded }
 
         func request() {
-            guard let banner, RemoteConfigManager.shared.bannerEnabled, !Prefs.shared.hasProAccess else { return }
+            guard let banner, RemoteConfigManager.bannerEnabledNow, !Prefs.shared.hasProAccess else { return }
             requestedAt = Date()
             AppAnalytics.ad(status: "requested", format: "banner", placement: placement, unitId: unitID)
             banner.load(Request())
@@ -102,7 +102,7 @@ private struct BannerContainer: UIViewRepresentable {
                 let work = DispatchWorkItem { [weak self] in
                     guard let self, self.banner != nil else { return }
                     Task { @MainActor in
-                        guard !Prefs.shared.hasProAccess, RemoteConfigManager.shared.bannerEnabled else { return }
+                        guard !Prefs.shared.hasProAccess, RemoteConfigManager.bannerEnabledNow else { return }
                         self.request()
                     }
                 }
@@ -251,7 +251,7 @@ final class NativeLoader: NSObject, NativeAdLoaderDelegate, NativeAdDelegate {
             let work = DispatchWorkItem { [weak self] in
                 guard let self else { return }
                 Task { @MainActor in
-                    guard !Prefs.shared.hasProAccess, RemoteConfigManager.shared.nativeEnabled else { return }
+                    guard !Prefs.shared.hasProAccess, RemoteConfigManager.nativeEnabledNow else { return }
                     self.load()
                 }
             }
