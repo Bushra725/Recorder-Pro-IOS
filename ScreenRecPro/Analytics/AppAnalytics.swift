@@ -299,8 +299,8 @@ enum AppAnalytics {
 
     static func ad(status: String, format: String, placement: String, unitId: String = "",
                    network: String? = nil, errorCode: String = "none", elapsedMs: Int? = nil) {
-        _ = unitId
-        _ = elapsedMs
+        AdDiagnostics.record(status: status, format: format, placement: placement, unitId: unitId,
+                             network: network, errorCode: errorCode, elapsedMs: elapsedMs)
         let sheetStatus: String
         switch status {
         case "shown":

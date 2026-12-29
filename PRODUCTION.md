@@ -163,3 +163,10 @@ Open `ScreenRecPro.xcodeproj`. First resolve packages (Firebase incl. Messaging 
 
 ### 2026-12-28 — recordings sometimes ended without saving
 - A capture could reach `ext_stage` `frames` and then die before `finished`, so nothing landed in the library or Photos. Audio inputs that never received a sample could stall `finishWriting`; leftover Debug **EXT1** skipped heartbeat and in-app Stop; the first writer attempt wrote a non-fragmented movie, so a killed extension left an unreadable file that post-process then deleted. Audio inputs are primed with a silent frame, every input is marked finished, movies are fragmented when Auto Repair is on, leftover inbox files are collected on Home appear, and a failed export no longer deletes a playable capture. Home diagnostics stamp build `20261228a`.
+
+### 2026-12-29 — ads not serving: diagnostics + fixes
+- **ADS** debug chip → alert with every gate (build/test-vs-live units, SDK ready, PRO, UMP status, ATT, every RC flag with its raw console value + source, cool-down, ad pool) and the last 25 ad events with error codes; the report is copied to the clipboard.
+- Remote Config: a parameter created in the console with an **empty** value no longer switches a format off — the in-app default applies.
+- `use_test_ads` (RC, default false): a **Release** build requests Google's sample units while it is true — to prove the pipeline when live units return `no_fill`. Turn it off before shipping.
+- Banner: the request is issued the moment the view enters a window (`didMoveToWindow`) plus a 1.5 s safety retry — `updateUIView` alone was not guaranteed to run after the view was attached.
+- Reading the ADS report: `err=gad_1` = invalid request (unit id does not match the format, or app id/bundle mismatch in AdMob); `err=no_fill` = AdMob has no inventory for that unit yet (new units / app not yet verified — test with `use_test_ads`); `skipped_disabled` = RC flag off; `pro: true` = the user has PRO (rewarded unlock lasts 24 h and hides banner/native/interstitial).

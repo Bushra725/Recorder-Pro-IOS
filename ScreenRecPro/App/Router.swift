@@ -93,7 +93,7 @@ final class Router: ObservableObject {
         if let placement = featureOpenInterstitialPlacement(r) {
             // Let any media-picker sheet finish dismissing so the interstitial
             // presents from home, then open the tool after the ad closes.
-            onMain(after: 0.35) {
+            onMain(after: 0.45) {
                 AdsManager.shared.showFeatureOpenInterstitial(placement: placement) {
                     Router.shared.route = r
                 }

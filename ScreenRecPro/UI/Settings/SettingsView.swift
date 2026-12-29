@@ -200,7 +200,7 @@ struct SettingsView: View {
                     .font(.title2.bold())
                 Text(store.isPurchased ? L("pro_thanks")
                      : store.hasPro ? L("pro_trial_left", store.rewardHoursLeft)
-                     : L("pro_pitch", store.price(ProductID.monthly) ?? "$9.99"))
+                     : L("pro_pitch", store.price(ProductID.monthly) ?? "$1.99"))
                     .font(.subheadline)
                     .multilineTextAlignment(.leading)
             }

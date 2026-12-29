@@ -21,6 +21,7 @@ final class RemoteConfigManager: ObservableObject {
     enum Key {
         // Global
         static let adsEnabled = "ads_enabled"
+        static let useTestAds = "use_test_ads"
         // Per format
         static let appOpenEnabled = "app_open_enabled"
         static let bannerEnabled = "banner_enabled"
@@ -53,6 +54,7 @@ final class RemoteConfigManager: ObservableObject {
 
     static let defaults: [String: NSObject] = [
         Key.adsEnabled: true as NSObject,
+        Key.useTestAds: false as NSObject,
         Key.appOpenEnabled: true as NSObject,
         Key.bannerEnabled: true as NSObject,
         Key.nativeEnabled: true as NSObject,
@@ -86,6 +88,13 @@ final class RemoteConfigManager: ObservableObject {
     /// itself is safe to query from any thread.
     nonisolated static var adsEnabledNow: Bool {
         parseBool(RemoteConfig.remoteConfig()["ads_enabled"], defaultIfEmpty: true)
+    }
+
+    /// Release-build verification switch: `use_test_ads = true` in Remote
+    /// Config makes every request use Google's sample units (never ship it on;
+    /// it exists so a Release build can prove the pipeline without live fill).
+    nonisolated static var useTestAdsNow: Bool {
+        parseBool(RemoteConfig.remoteConfig()["use_test_ads"], defaultIfEmpty: false)
     }
 
     /// Banner/native SDK callbacks and UIViewRepresentable coordinators are
@@ -139,7 +148,25 @@ final class RemoteConfigManager: ObservableObject {
     /// string `"false"` can stay true if the in-app default was Boolean true,
     /// which would ignore an `ads_enabled = false` kill switch.
     private func bool(_ key: String) -> Bool {
-        Self.parseBool(rc[key], defaultIfEmpty: false)
+        Self.parseBool(rc[key], defaultIfEmpty: Self.defaultBool(key))
+    }
+
+    /// The in-app default for a key (what ships when the console has nothing).
+    static func defaultBool(_ key: String) -> Bool {
+        (defaults[key] as? NSNumber)?.boolValue ?? false
+    }
+
+    /// Raw console value + source, for the ADS diagnostics report.
+    func debugRaw(_ key: String) -> String {
+        let v = rc[key]
+        let src: String
+        switch v.source {
+        case .remote: src = "remote"
+        case .default: src = "default"
+        case .static: src = "unset"
+        @unknown default: src = "?"
+        }
+        return "\"\(v.stringValue)\"[\(src)]"
     }
 
     nonisolated private static func parseBool(_ value: RemoteConfigValue, defaultIfEmpty: Bool) -> Bool {
@@ -147,9 +174,9 @@ final class RemoteConfigManager: ObservableObject {
         if ["false", "0", "no", "off", "n"].contains(text) { return false }
         if ["true", "1", "yes", "on", "y", "t"].contains(text) { return true }
         if text.isEmpty {
-            // Boolean false often has an empty stringValue; trust boolValue once
-            // a default or remote value exists. `.static` means nothing is set yet.
-            return value.source == .static ? defaultIfEmpty : value.boolValue
+            // A parameter created in the console with no value (or a JSON/empty
+            // string) must not switch a format off: use the in-app default.
+            return defaultIfEmpty
         }
         return value.boolValue
     }

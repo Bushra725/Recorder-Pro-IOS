@@ -70,7 +70,7 @@
 "billing_item_unavailable" = "This plan is not for sale in your Google account country.";
 "billing_network" = "Could not reach App Store. Check your connection and try again.";
 "billing_no_base_plan" = "This plan has no active base plan in App Store Connect.";
-"billing_plan_unpublished" = "This plan is not available on App Store yet. Publish the app with products pro_monthly, pro_yearly and pro_lifetime, then try again.";
+"billing_plan_unpublished" = "This plan is not available on App Store yet. Publish the app with products pro_monthly and pro_yearly, then try again.";
 "billing_setup_hint" = "App Store will ask you to choose a saved method or add a debit/credit card. Subscriptions are billed by Google, not inside this app.";
 "billing_unavailable" = "App Store is unavailable on this device. Update App Store and try again.";
 "bonus_claimed" = "Bonus claimed";

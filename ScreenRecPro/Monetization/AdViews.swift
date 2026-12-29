@@ -15,6 +15,7 @@ struct AdBanner: View {
     @ObservedObject private var store = Store.shared
     @ObservedObject private var rc = RemoteConfigManager.shared
     @State private var loaded = false
+    @State private var slotHeight: CGFloat = 50
 
     private var enabled: Bool { ads.sdkReady && !store.hasPro && rc.bannerEnabled }
 
@@ -23,12 +24,16 @@ struct AdBanner: View {
             if enabled {
                 BannerContainer(unitID: slot == .home ? AdConfig.banner1 : AdConfig.banner2,
                                 placement: slot == .home ? "home_bottom_banner" : "editor_bottom_banner",
-                                width: geo.size.width, loaded: $loaded)
+                                width: max(320, geo.size.width), loaded: $loaded, slotHeight: $slotHeight)
                     .id(slot == .home ? "home_banner" : "editor_banner")
             }
         }
-        .frame(height: enabled && loaded ? 60 : 0)
+        // Keep a real height while the banner loads. Collapsing to 0 first
+        // left BannerView with no size, so the request never filled.
+        .frame(height: enabled ? slotHeight : 0)
+        .opacity(enabled && loaded ? 1 : 0)
         .clipped()
+        .allowsHitTesting(enabled && loaded)
     }
 }
 
@@ -37,11 +42,19 @@ private struct BannerContainer: UIViewRepresentable {
     let placement: String
     let width: CGFloat
     @Binding var loaded: Bool
+    @Binding var slotHeight: CGFloat
 
-    func makeCoordinator() -> Coordinator { Coordinator(loaded: $loaded) }
+    func makeCoordinator() -> Coordinator { Coordinator(loaded: $loaded, slotHeight: $slotHeight) }
 
     func makeUIView(context: Context) -> BannerView {
-        let banner = BannerView(adSize: currentOrientationAnchoredAdaptiveBanner(width: max(320, width)))
+        let adSize = currentOrientationAnchoredAdaptiveBanner(width: max(320, width))
+        let banner = WindowAwareBannerView(adSize: adSize)
+        // Request the moment the view lands in a window (updateUIView is not
+        // guaranteed to run again after that), with a safety retry 1.5 s later.
+        banner.onWindow = { [weak coordinator = context.coordinator] in coordinator?.requestIfNeeded() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak coordinator = context.coordinator] in
+            coordinator?.requestIfNeeded()
+        }
         banner.adUnitID = unitID
         banner.delegate = context.coordinator
         context.coordinator.unitID = unitID
@@ -56,12 +69,17 @@ private struct BannerContainer: UIViewRepresentable {
                 network: loadedAdNetworkName(banner.flatMap { $0.responseInfo })
             )
         }
-        context.coordinator.request()
+        let height = adSize.size.height
+        if height > 0 {
+            DispatchQueue.main.async { slotHeight = height }
+        }
         return banner
     }
 
     func updateUIView(_ uiView: BannerView, context: Context) {
         if uiView.rootViewController == nil { uiView.rootViewController = UIApplication.topViewController() }
+        // Load only after the banner is in a window with a real size.
+        if uiView.window != nil { context.coordinator.requestIfNeeded() }
     }
 
     static func dismantleUIView(_ uiView: BannerView, coordinator: Coordinator) {
@@ -71,18 +89,33 @@ private struct BannerContainer: UIViewRepresentable {
 
     final class Coordinator: NSObject, BannerViewDelegate {
         var loaded: Binding<Bool>
+        var slotHeight: Binding<CGFloat>
         var unitID = ""
         var placement = ""
         weak var banner: BannerView?
         private var requestedAt = Date()
         private var attempts = 0
         private var retry: DispatchWorkItem?
+        private var didRequest = false
 
-        init(loaded: Binding<Bool>) { self.loaded = loaded }
+        init(loaded: Binding<Bool>, slotHeight: Binding<CGFloat>) {
+            self.loaded = loaded
+            self.slotHeight = slotHeight
+        }
+
+        func requestIfNeeded() {
+            guard !didRequest else { return }
+            request()
+        }
 
         func request() {
-            guard let banner, RemoteConfigManager.bannerEnabledNow, !Prefs.shared.hasProAccess else { return }
+            guard let banner, banner.window != nil,
+                  RemoteConfigManager.bannerEnabledNow, !Prefs.shared.hasProAccess else { return }
+            didRequest = true
             requestedAt = Date()
+            if banner.rootViewController == nil {
+                banner.rootViewController = UIApplication.topViewController()
+            }
             AppAnalytics.ad(status: "requested", format: "banner", placement: placement, unitId: unitID)
             banner.load(Request())
         }
@@ -114,6 +147,8 @@ private struct BannerContainer: UIViewRepresentable {
         func bannerViewDidReceiveAd(_ bannerView: BannerView) {
             attempts = 0
             loaded.wrappedValue = true
+            let height = bannerView.adSize.size.height
+            if height > 0 { slotHeight.wrappedValue = height }
             let ms = Int(Date().timeIntervalSince(requestedAt) * 1000)
             let network = loadedAdNetworkName(bannerView.responseInfo)
             AppAnalytics.ad(status: "loaded", format: "banner", placement: placement, unitId: unitID,
@@ -123,6 +158,7 @@ private struct BannerContainer: UIViewRepresentable {
 
         func bannerView(_ bannerView: BannerView, didFailToReceiveAdWithError error: Error) {
             loaded.wrappedValue = false
+            didRequest = false
             let ms = Int(Date().timeIntervalSince(requestedAt) * 1000)
             AppAnalytics.ad(status: "not_ready", format: "banner", placement: placement, unitId: unitID,
                             errorCode: (error as NSError).code == 3 ? "no_fill" : "gad_\((error as NSError).code)",
@@ -139,6 +175,15 @@ private struct BannerContainer: UIViewRepresentable {
             AppAnalytics.ad(status: "clicked", format: "banner", placement: placement, unitId: unitID,
                             network: loadedAdNetworkName(bannerView.responseInfo))
         }
+    }
+}
+
+/// `BannerView` that tells its coordinator when it is attached to a window.
+final class WindowAwareBannerView: BannerView {
+    var onWindow: (() -> Void)?
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window != nil { onWindow?() }
     }
 }
 
@@ -169,8 +214,11 @@ struct NativeAdCard: View {
         .onChange(of: active) { isActive in
             if isActive { load() } else { tearDown(); AdsManager.shared.purgeOrphanedAdViews() }
         }
-        .onChange(of: ads.sdkReady) { _ in if active { load() } }
+        .onChange(of: ads.sdkReady) { ready in if ready, active { load() } }
         .onChange(of: rc.revision) { _ in if active { load() } }
+        .onChange(of: rc.nativeEnabled) { enabled in
+            if enabled, active { load() } else if !enabled { tearDown() }
+        }
     }
 
     /// AdMob native ads stay valid for 1 h; keep the last one so flipping to
@@ -210,6 +258,7 @@ final class NativeLoader: NSObject, NativeAdLoaderDelegate, NativeAdDelegate {
     init(onAd: @escaping (NativeAd) -> Void) { self.onAd = onAd }
 
     func load() {
+        guard RemoteConfigManager.nativeEnabledNow, !Prefs.shared.hasProAccess else { return }
         requestedAt = Date()
         AppAnalytics.ad(status: "requested", format: "native", placement: Self.placement, unitId: AdConfig.native)
         let loader = AdLoader(adUnitID: AdConfig.native,

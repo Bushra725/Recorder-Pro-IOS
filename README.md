@@ -42,10 +42,9 @@ Firebase, Adjust and ads are wired for production (see `PRODUCTION.md` for the f
 
 1. **In-app purchases** (App Store Connect › your app):
    - Create a subscription group called "ScreenRec PRO" with two subscriptions:
-     - `com.ol.mob.screen.recorder.app.pro.monthly`, 1 month, $9.99
-     - `com.ol.mob.screen.recorder.app.pro.yearly`, 1 year, $59.99
-   - Create one non-consumable: `com.ol.mob.screen.recorder.app.pro.lifetime`, $39.99.
-   - These are the same prices as on Android. The IDs are also in `Core/AppConfig.swift`.
+     - `com.ol.mob.screen.recorder.app.pro.monthly`, 1 month, $1.99
+     - `com.ol.mob.screen.recorder.app.pro.yearly`, 1 year, $12.99
+   - The IDs are also in `Core/AppConfig.swift`. Live prices are set in App Store Connect; the paywall shows StoreKit `displayPrice`.
 2. **App ID:** once the app record exists, paste its numeric Apple ID into `AppConfig.appStoreID`. "Share app" and "Rate" use it. Until then they link to your developer page.
 3. **AdMob:**
    - The real iOS ad units you sent are in `AppConfig.swift`. Release builds use them; Debug builds always use Google's test units.

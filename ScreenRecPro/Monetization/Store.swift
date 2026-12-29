@@ -65,7 +65,8 @@ final class Store: ObservableObject {
 
     func price(_ id: String) -> String? { products[id]?.displayPrice }
 
-    /// Re-reads current entitlements. Lifetime wins over yearly over monthly.
+    /// Re-reads current entitlements. A restored lifetime purchase still wins
+    /// over yearly over monthly, even though lifetime is no longer sold.
     func refresh() async {
         checking = true
         defer { checking = false; bump() }

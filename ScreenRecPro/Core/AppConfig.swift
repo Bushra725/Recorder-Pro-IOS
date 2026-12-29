@@ -32,13 +32,14 @@ enum AppConfig {
     }
 }
 
-/// StoreKit product ids. Create these in App Store Connect › In-App Purchases /
-/// Subscriptions with exactly these ids (both subscriptions in one group).
+/// StoreKit product ids. Create these in App Store Connect › Subscriptions
+/// with exactly these ids (both subscriptions in one group).
+/// `lifetime` is restore-only so an earlier purchase still unlocks PRO.
 enum ProductID {
     static let monthly = "com.ol.mob.screen.recorder.app.pro.monthly"
     static let yearly = "com.ol.mob.screen.recorder.app.pro.yearly"
     static let lifetime = "com.ol.mob.screen.recorder.app.pro.lifetime"
-    static let all = [monthly, yearly, lifetime]
+    static let all = [monthly, yearly]
 }
 
 /// AdMob ids for the iOS app. Debug builds always use Google's sample units —
@@ -46,25 +47,44 @@ enum ProductID {
 enum AdConfig {
     static let appID = "ca-app-pub-9297250663056879~9981107737"
 
-    #if DEBUG
-    static let appOpen = "ca-app-pub-3940256099942544/5575463023"
-    static let banner1 = "ca-app-pub-3940256099942544/2435281174"
-    static let banner2 = "ca-app-pub-3940256099942544/2435281174"
-    static let interstitial1 = "ca-app-pub-3940256099942544/4411468910"
-    static let interstitial2 = "ca-app-pub-3940256099942544/4411468910"
-    static let native = "ca-app-pub-3940256099942544/3986624511"
-    static let rewarded = "ca-app-pub-3940256099942544/1712485313"
-    static let rewardedInterstitial = "ca-app-pub-3940256099942544/6978759866"
-    #else
-    static let appOpen = "ca-app-pub-9297250663056879/3343226396"
-    static let banner1 = "ca-app-pub-9297250663056879/2245767144"
-    static let banner2 = "ca-app-pub-9297250663056879/9932685470"
-    static let interstitial1 = "ca-app-pub-9297250663056879/1532431213"
-    static let interstitial2 = "ca-app-pub-9297250663056879/9441730880"
-    static let native = "ca-app-pub-9297250663056879/5801868778"
-    static let rewarded = "ca-app-pub-9297250663056879/3175705432"
-    static let rewardedInterstitial = "ca-app-pub-9297250663056879/9406392661"
-    #endif
+    /// Google sample units (always fill). Debug builds use them unconditionally;
+    /// Release builds only while Remote Config `use_test_ads` is true.
+    private enum Test {
+        static let appOpen = "ca-app-pub-3940256099942544/5575463023"
+        static let banner = "ca-app-pub-3940256099942544/2435281174"
+        static let interstitial = "ca-app-pub-3940256099942544/4411468910"
+        static let native = "ca-app-pub-3940256099942544/3986624511"
+        static let rewarded = "ca-app-pub-3940256099942544/1712485313"
+        static let rewardedInterstitial = "ca-app-pub-3940256099942544/6978759866"
+    }
+
+    private enum Live {
+        static let appOpen = "ca-app-pub-9297250663056879/3343226396"
+        static let banner1 = "ca-app-pub-9297250663056879/2245767144"
+        static let banner2 = "ca-app-pub-9297250663056879/9932685470"
+        static let interstitial1 = "ca-app-pub-9297250663056879/1532431213"
+        static let interstitial2 = "ca-app-pub-9297250663056879/9441730880"
+        static let native = "ca-app-pub-9297250663056879/5801868778"
+        static let rewarded = "ca-app-pub-9297250663056879/3175705432"
+        static let rewardedInterstitial = "ca-app-pub-9297250663056879/9406392661"
+    }
+
+    static var useTestAds: Bool {
+        #if DEBUG
+        return true
+        #else
+        return RemoteConfigManager.useTestAdsNow
+        #endif
+    }
+
+    static var appOpen: String { useTestAds ? Test.appOpen : Live.appOpen }
+    static var banner1: String { useTestAds ? Test.banner : Live.banner1 }
+    static var banner2: String { useTestAds ? Test.banner : Live.banner2 }
+    static var interstitial1: String { useTestAds ? Test.interstitial : Live.interstitial1 }
+    static var interstitial2: String { useTestAds ? Test.interstitial : Live.interstitial2 }
+    static var native: String { useTestAds ? Test.native : Live.native }
+    static var rewarded: String { useTestAds ? Test.rewarded : Live.rewarded }
+    static var rewardedInterstitial: String { useTestAds ? Test.rewardedInterstitial : Live.rewardedInterstitial }
 }
 
 /// Adjust MMP. Same dashboard tokens as Android (`c33a9frama68`). Create an

@@ -464,8 +464,10 @@ final class AdsManager: NSObject, ObservableObject {
         }
     }
 
-    /// Keep anything still hosted under our Settings native card; strip
-    /// MediaView / NativeAdView that reparented onto the window (or elsewhere).
+    /// Only strip ad views that escaped onto the window. Walking internals of
+    /// a live BannerView / NativeAdView was removing the creative, so banners
+    /// and the Settings native card disappeared while app-open / rewarded
+    /// (which never sit in the view tree) kept working.
     private static func isOrphanAdView(_ view: UIView, window: UIWindow) -> Bool {
         let name = String(describing: type(of: view))
         let isNative = view is NativeAdView || name.contains("GADNative")
@@ -473,9 +475,7 @@ final class AdsManager: NSObject, ObservableObject {
         let isBanner = view is BannerView || name.contains("GADBanner")
         guard isNative || isMedia || isBanner else { return false }
         if isUnderNativeHost(view) { return false }
-        // Home banner stays put; only tear down if it escaped onto the window.
-        if isBanner { return view.superview === window }
-        return true
+        return view.superview === window
     }
 
     private static func isUnderNativeHost(_ view: UIView) -> Bool {
@@ -491,7 +491,30 @@ final class AdsManager: NSObject, ObservableObject {
     private func canShowFullscreen() -> Bool {
         guard adsAllowed, !fullscreenShowing else { return false }
         guard LiveClock.status == .idle || !LiveClock.isExtensionAlive else { return false }
-        return UIApplication.topViewController() != nil
+        return UIApplication.adPresenter() != nil
+    }
+
+    /// Sheets / pickers must finish dismissing or the interstitial presents
+    /// on a controller that is about to disappear and the user never sees it.
+    private func waitForPresentableHost() async {
+        for _ in 0..<20 {
+            if let root = UIApplication.keyRootViewController() {
+                let presented = root.presentedViewController
+                if presented == nil || presented?.isBeingDismissed == true {
+                    return
+                }
+            }
+            try? await Task.sleep(nanoseconds: 100_000_000)
+        }
+    }
+
+    private func waitForInterstitialFill() async {
+        if !interstitials.isEmpty { return }
+        preload()
+        for _ in 0..<20 {
+            if !interstitials.isEmpty { return }
+            try? await Task.sleep(nanoseconds: 400_000_000)
+        }
     }
 
     /// Seconds left on the interstitial cool-down (Remote Config
@@ -514,6 +537,11 @@ final class AdsManager: NSObject, ObservableObject {
     }
 
     // MARK: - Temporary debug helpers (home top-bar chips)
+
+    var debugAdsAllowed: Bool { adsAllowed }
+    var debugPoolSummary: String {
+        "inter=\(interstitials.count)(loading \(loadingInterstitialUnits.count)) rewarded=\(rewarded != nil ? 1 : 0) rewardedInt=\(rewardedInterstitial != nil ? 1 : 0) appOpen=\(appOpen != nil ? 1 : 0)"
+    }
 
     /// Seconds left on the interstitial cool-down (0 = ready).
     var debugInterstitialCooldownRemaining: Int { Int(interstitialCooldownRemaining.rounded(.up)) }
@@ -584,22 +612,26 @@ final class AdsManager: NSObject, ObservableObject {
     /// never blocked.
     func showFeatureOpenInterstitial(placement: String, onDone: @escaping () -> Void) {
         guard adsAllowed, rc.interstitialEnabled else { onDone(); return }
-        if let skipped = interstitialGate() {
-            AppAnalytics.ad(status: "not_ready", format: "interstitial", placement: placement,
-                            errorCode: skipped)
-            onDone(); return
+        Task { @MainActor in
+            await self.waitForPresentableHost()
+            if let skipped = self.interstitialGate() {
+                AppAnalytics.ad(status: "not_ready", format: "interstitial", placement: placement,
+                                errorCode: skipped)
+                onDone(); return
+            }
+            await self.waitForInterstitialFill()
+            guard self.canShowFullscreen(), !self.interstitials.isEmpty,
+                  let vc = UIApplication.adPresenter() else {
+                AppAnalytics.ad(status: "not_ready", format: "interstitial", placement: placement,
+                                errorCode: self.interstitials.isEmpty ? "no_fill" : "busy")
+                self.preload()
+                onDone()
+                return
+            }
+            let ad = self.interstitials.removeFirst()
+            self.pendingDone = onDone
+            self.present(ad, format: "interstitial", placement: placement, unit: ad.adUnitID, from: vc)
         }
-        guard canShowFullscreen(), !interstitials.isEmpty,
-              let vc = UIApplication.topViewController() else {
-            AppAnalytics.ad(status: "not_ready", format: "interstitial", placement: placement,
-                            errorCode: interstitials.isEmpty ? "no_fill" : "busy")
-            preload()
-            onDone()
-            return
-        }
-        let ad = interstitials.removeFirst()
-        pendingDone = onDone
-        present(ad, format: "interstitial", placement: placement, unit: ad.adUnitID, from: vc)
     }
 
     // MARK: - Interstitial on leaving a feature
@@ -611,26 +643,30 @@ final class AdsManager: NSObject, ObservableObject {
         featureExits += 1
         let due = adOwed || featureExits % exitsPerInterstitial == 0
         guard due else { onDone(); return }
-        if let skipped = interstitialGate() {
-            // Cool-down (or cap / first delay) still running: this leave is free.
-            // Nothing is "owed" — the next leave after the timer ends shows the ad.
-            AppAnalytics.ad(status: "not_ready", format: "interstitial", placement: "back_to_home",
-                            errorCode: skipped)
-            onDone(); return
+        Task { @MainActor in
+            await self.waitForPresentableHost()
+            if let skipped = self.interstitialGate() {
+                // Cool-down (or cap / first delay) still running: this leave is free.
+                // Nothing is "owed" — the next leave after the timer ends shows the ad.
+                AppAnalytics.ad(status: "not_ready", format: "interstitial", placement: "back_to_home",
+                                errorCode: skipped)
+                onDone(); return
+            }
+            await self.waitForInterstitialFill()
+            guard self.canShowFullscreen(), !self.interstitials.isEmpty,
+                  let vc = UIApplication.adPresenter() else {
+                AppAnalytics.ad(status: "not_ready", format: "interstitial", placement: "back_to_home",
+                                errorCode: self.interstitials.isEmpty ? "no_fill" : "busy")
+                self.adOwed = true
+                self.preload()
+                onDone()
+                return
+            }
+            self.adOwed = false
+            let ad = self.interstitials.removeFirst()
+            self.pendingDone = onDone
+            self.present(ad, format: "interstitial", placement: "back_to_home", unit: ad.adUnitID, from: vc)
         }
-        guard canShowFullscreen(), !interstitials.isEmpty,
-              let vc = UIApplication.topViewController() else {
-            AppAnalytics.ad(status: "not_ready", format: "interstitial", placement: "back_to_home",
-                            errorCode: interstitials.isEmpty ? "no_fill" : "busy")
-            adOwed = true
-            preload()
-            onDone()
-            return
-        }
-        adOwed = false
-        let ad = interstitials.removeFirst()
-        pendingDone = onDone
-        present(ad, format: "interstitial", placement: "back_to_home", unit: ad.adUnitID, from: vc)
     }
 
     /// Shows an owed interstitial when the home screen reappears.
@@ -829,6 +865,18 @@ extension UIApplication {
             return topViewController(presented)
         }
         return root
+    }
+
+    /// Presenter for full-screen ads: skip a sheet that is still dismissing.
+    static func adPresenter() -> UIViewController? {
+        topViewController()
+    }
+
+    static func keyRootViewController() -> UIViewController? {
+        UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap(\.windows)
+            .first(where: \.isKeyWindow)?.rootViewController
     }
 }
 

@@ -128,7 +128,6 @@ struct PaywallView: View {
         VStack(spacing: 10) {
             plan(ProductID.monthly, L("plan_monthly"), L("per_month"), L("plan_monthly_note"), badge: L("badge_popular"))
             plan(ProductID.yearly, L("plan_yearly"), L("per_year"), L("plan_yearly_note"), badge: L("badge_best_value"))
-            plan(ProductID.lifetime, L("plan_lifetime"), L("once"), L("plan_lifetime_note"), badge: nil)
             if store.loadingProducts { Text(L("loading_plans")).font(.caption).foregroundStyle(Brand.textMuted) }
         }
         .padding(.horizontal, 20)
@@ -243,9 +242,6 @@ struct PaywallView: View {
         switch await store.purchase(selected) {
         case .purchased:
             SoundFx.reward()
-            if selected == ProductID.lifetime, store.autoRenewing {
-                message = L("ios_lifetime_bought_cancel_sub")
-            }
             dismiss()
         case .pending:
             message = L("ios_purchase_pending")

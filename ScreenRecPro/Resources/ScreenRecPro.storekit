@@ -4,21 +4,7 @@
 
   ],
   "products" : [
-    {
-      "displayPrice" : "39.99",
-      "familyShareable" : false,
-      "internalID" : "6740000003",
-      "localizations" : [
-        {
-          "description" : "Every PRO feature, forever. Pay once.",
-          "displayName" : "ScreenRec PRO Lifetime",
-          "locale" : "en_US"
-        }
-      ],
-      "productID" : "com.ol.mob.screen.recorder.app.pro.lifetime",
-      "referenceName" : "PRO Lifetime",
-      "type" : "NonConsumable"
-    }
+
   ],
   "settings" : {
     "_applicationInternalID" : "6740000000",
@@ -45,7 +31,7 @@
           "codeOffers" : [
 
           ],
-          "displayPrice" : "9.99",
+          "displayPrice" : "1.99",
           "familyShareable" : false,
           "groupNumber" : 2,
           "internalID" : "6740000001",
@@ -70,7 +56,7 @@
           "codeOffers" : [
 
           ],
-          "displayPrice" : "59.99",
+          "displayPrice" : "12.99",
           "familyShareable" : false,
           "groupNumber" : 1,
           "internalID" : "6740000002",
