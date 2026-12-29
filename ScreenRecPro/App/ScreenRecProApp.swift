@@ -3,29 +3,15 @@ import FirebaseCrashlytics
 import SwiftUI
 import UIKit
 
-/// Turns on Analytics DebugView before `FirebaseApp.configure()`.
-/// Scheme arguments only apply when Xcode launches the app; Debug builds also
-/// persist the flags so a home-screen launch still shows up in the console.
+/// Clears Analytics DebugView flags before `FirebaseApp.configure()`.
+/// A previous debug install can leave the device marked for DebugView.
 enum FirebaseDebugView {
     static func prepare() {
         let defaults = UserDefaults.standard
-        #if DEBUG
-        if !CommandLine.arguments.contains("-FIRDebugEnabled") {
-            CommandLine.arguments.append("-FIRDebugEnabled")
-        }
-        if !CommandLine.arguments.contains("-FIRAnalyticsDebugEnabled") {
-            CommandLine.arguments.append("-FIRAnalyticsDebugEnabled")
-        }
-        defaults.set(true, forKey: "/google/firebase/debug_mode")
-        defaults.set(true, forKey: "/google/measurement/debug_mode")
-        defaults.synchronize()
-        writeMeasurementDebugFlag(true)
-        #else
         defaults.removeObject(forKey: "/google/firebase/debug_mode")
         defaults.removeObject(forKey: "/google/measurement/debug_mode")
         defaults.synchronize()
         writeMeasurementDebugFlag(false)
-        #endif
     }
 
     /// GoogleAppMeasurement stores its own copy of the debug bit.
@@ -43,18 +29,13 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         // Firebase first (Crashlytics, Analytics, Remote Config, Messaging, In-App Messaging).
         FirebaseDebugView.prepare()
-        #if DEBUG
         // Leftover EXT1/EXT2 bisect modes skip heartbeat and in-app Stop, so a
         // capture can end without ever being collected into the gallery.
         AppGroup.defaults.set(0, forKey: SharedKeys.extensionDebugMode)
-        #endif
         FirebaseApp.configure()
         Crashlytics.crashlytics().setCrashlyticsCollectionEnabled(true)
         Crashlytics.crashlytics().setCustomValue(AppConfig.version, forKey: "app_version_build")
         AppAnalytics.start()
-        #if DEBUG
-        print("[Firebase] DebugView enabled — open Firebase Console › Analytics › DebugView")
-        #endif
         RemoteConfigManager.shared.start()
         AdjustTracker.start()
         PushManager.shared.configure(application: application)
@@ -101,7 +82,7 @@ struct ScreenRecProApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
 
     init() {
-        // Persist DebugView flags before any Firebase SDK reads UserDefaults.
+        // Clear any leftover DebugView flags before Firebase reads UserDefaults.
         FirebaseDebugView.prepare()
     }
 

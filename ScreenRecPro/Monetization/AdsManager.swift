@@ -18,8 +18,8 @@ import UserMessagingPlatform
 ///
 /// Invalid-traffic hygiene: ads are requested only after UMP consent + ATT,
 /// loads retry with exponential back-off (never a tight loop), full-screen ads
-/// are shown only from a user action or app resume, and Debug builds use
-/// Google's sample units.
+/// are shown only from a user action or app resume, and every request uses the
+/// live AdMob units.
 @MainActor
 final class AdsManager: NSObject, ObservableObject {
     static let shared = AdsManager()
@@ -533,25 +533,6 @@ final class AdsManager: NSObject, ObservableObject {
         let cap = rc.interstitialMaxPerSession
         if cap > 0, interstitialsThisSession >= cap { return "skipped_session_cap" }
         return nil
-    }
-
-    // MARK: - Temporary debug helpers (home top-bar chips)
-
-    var debugAdsAllowed: Bool { adsAllowed }
-    var debugPoolSummary: String {
-        "inter=\(interstitials.count)(loading \(loadingInterstitialUnits.count)) rewarded=\(rewarded != nil ? 1 : 0) rewardedInt=\(rewardedInterstitial != nil ? 1 : 0) appOpen=\(appOpen != nil ? 1 : 0)"
-    }
-
-    /// Seconds left on the interstitial cool-down (0 = ready).
-    var debugInterstitialCooldownRemaining: Int { Int(interstitialCooldownRemaining.rounded(.up)) }
-
-    /// Clears interstitial cool-down / session counters so the next leave can show an ad.
-    func debugResetInterstitialCooldown() {
-        lastInterstitialAt = Date.distantPast
-        lastFullscreenAt = Date.distantPast
-        interstitialsThisSession = 0
-        adOwed = true
-        preload()
     }
 
     // MARK: - App open

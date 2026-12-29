@@ -125,9 +125,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
         lockPortrait = d.string(forKey: SharedKeys.orientation) == "PORTRAIT"
         advancedEncoder = d.string(forKey: SharedKeys.recordingMode) == "ADVANCED"
         autoRepair = d.object(forKey: SharedKeys.autoRepair) as? Bool ?? true
-        #if DEBUG
-        debugMode = d.integer(forKey: SharedKeys.extensionDebugMode)
-        #endif
+        debugMode = 0
 
         // A pending request (timer, region) only applies if the app wrote it
         // moments ago. Starting from Control Center gives a plain recording.

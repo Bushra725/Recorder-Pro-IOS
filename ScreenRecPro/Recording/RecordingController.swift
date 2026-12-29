@@ -19,8 +19,6 @@ final class RecordingController: ObservableObject {
     @Published var notice: String?
     /// True for one frame while the in-app screenshot is taken (overlays hide themselves).
     @Published private(set) var capturingScreen = false
-    /// Debug: stage marker of a previous capture that never finished (alert on Home).
-    @Published var lastExtensionDeathStage: String?
 
     private let events = DarwinObserver()
     private var ticker: Timer?
@@ -101,8 +99,7 @@ final class RecordingController: ObservableObject {
     }
 
     /// The extension leaves a stage marker in the App Group while it runs; if a
-    /// previous run never reached `finished`, say where it died (GA4 app_error,
-    /// toast in Debug builds) — the only way to see an extension crash in the field.
+    /// previous run never reached `finished`, report it as GA4 app_error.
     private var deathChecked = false
     private func reportPreviousExtensionDeath() {
         guard !deathChecked, status == .idle else { return }
@@ -119,9 +116,6 @@ final class RecordingController: ObservableObject {
             AppAnalytics.appError(category: "recording_error", code: "EXT_DIED_AT_\(stage.uppercased())",
                                   message: "broadcast extension ended at stage \(reported)",
                                   feature: AppAnalytics.Feature.recording, trigger: "auto_on_launch", isFatal: true)
-            #if DEBUG
-            lastExtensionDeathStage = reported
-            #endif
             AppGroup.writeDiagnostics("finished")
             d.removeObject(forKey: SharedKeys.extensionWriterError)
         }

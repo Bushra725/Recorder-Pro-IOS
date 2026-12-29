@@ -150,11 +150,6 @@ struct HomeView: View {
 
     /// `screen_view.entry_method` for the next tab change.
     @State private var tabEntry = "cold_launch"
-    #if DEBUG
-    @State private var debugAdsReport: String?
-    @State private var debugFID: String?
-    @State private var extDebugMode = AppGroup.defaults.integer(forKey: SharedKeys.extensionDebugMode)
-    #endif
 
     private func withSheets<V: View>(_ content: V) -> some View {
         content
@@ -236,20 +231,6 @@ struct HomeView: View {
 
     private func withAlerts<V: View>(_ content: V) -> some View {
         content
-        .alert("Broadcast extension diagnostics", isPresented: Binding(
-            get: { rec.lastExtensionDeathStage != nil }, set: { if !$0 { rec.lastExtensionDeathStage = nil } })) {
-            Button("Copy") { UIPasteboard.general.string = rec.lastExtensionDeathStage ?? ""; rec.lastExtensionDeathStage = nil }
-            Button("OK", role: .cancel) { rec.lastExtensionDeathStage = nil }
-        } message: {
-            Text("The previous capture ended without finishing. Last stage reached: \(rec.lastExtensionDeathStage ?? "?"). Please send this stage name.")
-        }
-        .alert("Ads diagnostics (copied)", isPresented: Binding(get: { debugAdsShown }, set: { if !$0 { debugAdsClear() } })) {
-            Button("OK", role: .cancel) {}
-        } message: { Text(debugAdsValue ?? "") }
-        .alert("Firebase Installation ID", isPresented: Binding(get: { debugFIDShown }, set: { if !$0 { debugFIDClear() } })) {
-            Button("Copy") { if let id = debugFIDValue { UIPasteboard.general.string = id; rec.notice = "FID copied" } }
-            Button("OK", role: .cancel) {}
-        } message: { Text(debugFIDValue ?? "") }
         .alert(L("how_to_record"), isPresented: $showTutorial) {
             Button(L("got_it"), role: .cancel) {}
         } message: {
@@ -316,49 +297,6 @@ struct HomeView: View {
             Text(L("app_name"))
                 .font(.system(size: 26, weight: .bold, design: .rounded))
                 .foregroundStyle(Brand.primary)
-            // Temporary tiny chips — cool-down timer, FCM token, FID (debug builds only).
-            #if DEBUG
-            TimelineView(.periodic(from: .now, by: 1)) { _ in
-                // Live countdown of the Remote-Config interstitial cool-down; tap = reset.
-                debugChip(
-                    title: AdsManager.shared.debugInterstitialCooldownRemaining > 0
-                        ? "CD \(AdsManager.shared.debugInterstitialCooldownRemaining)s"
-                        : "CD✓"
-                ) {
-                    AdsManager.shared.debugResetInterstitialCooldown()
-                    rec.notice = "Interstitial cool-down reset (RC: \(Int(RemoteConfigManager.shared.interstitialCooldownSeconds))s)"
-                }
-            }
-            debugChip(title: "ADS") {
-                // Every ad gate + the last 25 ad events; also copied to the clipboard.
-                let report = AdDiagnostics.report()
-                UIPasteboard.general.string = report
-                debugAdsReport = report
-                AdsManager.shared.preload()
-            }
-            debugChip(title: "EXT\(extDebugMode)") {
-                // Bisect the broadcast failure: 0 full · 1 writer only · 2 no writer.
-                extDebugMode = (extDebugMode + 1) % 3
-                AppGroup.defaults.set(extDebugMode, forKey: SharedKeys.extensionDebugMode)
-                rec.notice = ["EXT 0: full extension", "EXT 1: writer only (no observers/heartbeat/extras) — stop from the red status bar",
-                              "EXT 2: everything except the video writer"][extDebugMode]
-            }
-            debugChip(title: "FID") {
-                // Firebase Installation ID: copied to the clipboard and shown in full.
-                PushManager.shared.fetchInstallationID { id in
-                    guard let id, !id.isEmpty else { rec.notice = "FID not ready yet — try again in a moment"; return }
-                    UIPasteboard.general.string = id
-                    debugFID = id
-                }
-            }
-            debugChip(title: "FCM") {
-                PushManager.shared.debugReport { rec.notice = $0 }
-            }
-            debugChip(title: "DV") {
-                AppAnalytics.log("debug_view_ping", ["source": "home_chip"])
-                rec.notice = "DebugView on — Firebase Console › Analytics › DebugView. Kill and reopen once if the device is missing."
-            }
-            #endif
             Spacer()
             Button { SoundFx.tick(); AppAnalytics.tap("btn_settings"); tabEntry = "top_bar"; tab = .settings } label: {
                 Image(systemName: "gearshape").font(.title3)
@@ -385,40 +323,6 @@ struct HomeView: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
     }
-
-    #if DEBUG
-    private var debugFIDShown: Bool { debugFID != nil }
-    private var debugFIDValue: String? { debugFID }
-    private func debugFIDClear() { debugFID = nil }
-    private var debugAdsShown: Bool { debugAdsReport != nil }
-    private var debugAdsValue: String? { debugAdsReport }
-    private func debugAdsClear() { debugAdsReport = nil }
-    #else
-    private var debugFIDShown: Bool { false }
-    private var debugFIDValue: String? { nil }
-    private func debugFIDClear() {}
-    private var debugAdsShown: Bool { false }
-    private var debugAdsValue: String? { nil }
-    private func debugAdsClear() {}
-    #endif
-
-    #if DEBUG
-    /// Compact chip next to the title — temporary QA only.
-    private func debugChip(title: String, action: @escaping () -> Void) -> some View {
-        Button {
-            SoundFx.tick()
-            action()
-        } label: {
-            Text(title)
-                .font(.system(size: 9, weight: .bold, design: .rounded))
-                .foregroundStyle(.white)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 3)
-                .background(Brand.primary.opacity(0.75), in: Capsule())
-        }
-        .buttonStyle(.plain)
-    }
-    #endif
 
     private var toolsRow: some View {
         HStack(spacing: 0) {

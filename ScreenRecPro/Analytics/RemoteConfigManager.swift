@@ -90,12 +90,8 @@ final class RemoteConfigManager: ObservableObject {
         parseBool(RemoteConfig.remoteConfig()["ads_enabled"], defaultIfEmpty: true)
     }
 
-    /// Release-build verification switch: `use_test_ads = true` in Remote
-    /// Config makes every request use Google's sample units (never ship it on;
-    /// it exists so a Release build can prove the pipeline without live fill).
-    nonisolated static var useTestAdsNow: Bool {
-        parseBool(RemoteConfig.remoteConfig()["use_test_ads"], defaultIfEmpty: false)
-    }
+    /// Ignored. Ad requests always use the live AdMob units.
+    nonisolated static var useTestAdsNow: Bool { false }
 
     /// Banner/native SDK callbacks and UIViewRepresentable coordinators are
     /// not MainActor-isolated, so they cannot read the instance flags.

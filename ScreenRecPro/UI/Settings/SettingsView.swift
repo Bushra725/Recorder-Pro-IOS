@@ -160,12 +160,6 @@ struct SettingsView: View {
                         }
                     }
                     row("info.circle", L("setting_version"), value: AppConfig.version) {}
-                    #if DEBUG
-                    // Firebase Crashlytics wiring check (debug builds only).
-                    row("ant", "Test Crashlytics crash", sub: "Debug builds only") {
-                        fatalError("Crash was triggered")
-                    }
-                    #endif
                 }
             }
             .padding(.bottom, 120)

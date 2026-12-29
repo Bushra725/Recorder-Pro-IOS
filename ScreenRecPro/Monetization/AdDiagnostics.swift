@@ -4,9 +4,8 @@ import GoogleMobileAds
 import UIKit
 import UserMessagingPlatform
 
-/// In-memory trace of every ad event (request, fill, no-fill, show, skip…)
-/// plus a snapshot of every gate an ad has to pass. Debug chip **ADS** shows
-/// it and copies it to the clipboard. Nothing here is sent anywhere.
+/// In-memory trace of every ad event (request, fill, no-fill, show, skip…).
+/// Nothing here is sent anywhere.
 enum AdDiagnostics {
     struct Event {
         let at: Date
@@ -40,20 +39,14 @@ enum AdDiagnostics {
         let ads = AdsManager.shared
         let f = DateFormatter(); f.dateFormat = "HH:mm:ss"
         var lines: [String] = []
-        #if DEBUG
-        lines.append("build: DEBUG (Google test ad units)")
-        #else
-        lines.append("build: RELEASE (" + (AdConfig.useTestAds ? "TEST units via RC use_test_ads" : "LIVE units") + ")")
-        #endif
+        lines.append("build: RELEASE (LIVE units)")
         lines.append("GMA SDK: \(string(forVersion: MobileAds.shared.versionNumber))")
-        lines.append("sdkReady: \(ads.sdkReady)  pro: \(Prefs.shared.hasProAccess)  adsAllowed: \(ads.debugAdsAllowed)")
+        lines.append("sdkReady: \(ads.sdkReady)  pro: \(Prefs.shared.hasProAccess)")
         let ci = ConsentInformation.shared
         lines.append("UMP: status=\(consentName(ci.consentStatus)) canRequestAds=\(ci.canRequestAds) privacyOptions=\(ci.privacyOptionsRequirementStatus == .required)")
         lines.append("ATT: \(attName())")
         lines.append("RC ready=\(rc.ready) ads=\(rc.adsEnabled) banner=\(rc.bannerEnabled) native=\(rc.nativeEnabled) inter=\(rc.interstitialEnabled) appOpen=\(rc.appOpenEnabled) rewarded=\(rc.rewardedEnabled)")
-        lines.append("RC raw: " + ["ads_enabled", "banner_enabled", "native_enabled", "interstitial_enabled", "interstitial_cooldown_seconds", "interstitial_exit_interval"]
-            .map { "\($0)=\(rc.debugRaw($0))" }.joined(separator: " "))
-        lines.append("cooldown left: \(Int(ads.interstitialCooldownRemaining))s  pool: \(ads.debugPoolSummary)")
+        lines.append("cooldown left: \(Int(ads.interstitialCooldownRemaining))s")
         lines.append("")
         lines.append("last per format:")
         lock.lock()
