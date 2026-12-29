@@ -198,7 +198,10 @@ struct NativeAdCard: View {
     @State private var loader: NativeLoader?
 
     var body: some View {
-        Group {
+        // Always keep a non-empty host. An empty Group never appears, so the
+        // native request never started and the Settings card stayed blank.
+        ZStack {
+            Color.clear.frame(height: 1)
             if active, let ad, !store.hasPro, rc.nativeEnabled {
                 NativeAdViewRep(ad: ad)
                     .frame(maxWidth: .infinity)
@@ -210,7 +213,6 @@ struct NativeAdCard: View {
         .onAppear {
             if active { load() }
         }
-        .onDisappear { tearDown() }
         .onChange(of: active) { isActive in
             if isActive { load() } else { tearDown(); AdsManager.shared.purgeOrphanedAdViews() }
         }
@@ -218,6 +220,9 @@ struct NativeAdCard: View {
         .onChange(of: rc.revision) { _ in if active { load() } }
         .onChange(of: rc.nativeEnabled) { enabled in
             if enabled, active { load() } else if !enabled { tearDown() }
+        }
+        .task(id: "\(active)-\(ads.sdkReady)-\(rc.nativeEnabled)") {
+            if active { load() }
         }
     }
 
@@ -227,7 +232,8 @@ struct NativeAdCard: View {
     private static let cacheTTL: TimeInterval = 50 * 60
 
     private func load() {
-        guard active, ads.sdkReady, !store.hasPro, rc.nativeEnabled, ad == nil, loader == nil else { return }
+        guard active, ads.sdkReady, !store.hasPro, rc.nativeEnabled, ad == nil else { return }
+        if loader != nil { return }
         if let c = Self.cache, Date().timeIntervalSince(c.loadedAt) < Self.cacheTTL {
             ad = c.ad
             return
@@ -262,7 +268,7 @@ final class NativeLoader: NSObject, NativeAdLoaderDelegate, NativeAdDelegate {
         requestedAt = Date()
         AppAnalytics.ad(status: "requested", format: "native", placement: Self.placement, unitId: AdConfig.native)
         let loader = AdLoader(adUnitID: AdConfig.native,
-                              rootViewController: UIApplication.topViewController(),
+                              rootViewController: UIApplication.adPresenter() ?? UIApplication.topViewController(),
                               adTypes: [.native], options: nil)
         loader.delegate = self
         adLoader = loader

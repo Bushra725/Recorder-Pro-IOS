@@ -120,11 +120,7 @@ struct EditTabView: View {
             AppAnalytics.featureStep(AppAnalytics.Feature.fileTransfer, step: 2, name: "processing_started")
             AppAnalytics.featureComplete(AppAnalytics.Feature.fileTransfer, status: "success",
                                          outputAction: "shared_external", dataTypes: "mixed", itemCount: urls.count)
-            onMain(after: 0.45) {
-                AdsManager.shared.showFeatureOpenInterstitial(placement: "open_file_transfer") {
-                    shareURLs = urls
-                }
-            }
+            shareURLs = urls
         case .facecam: r.open(.facecam(first))
         case .importScreenshots: break
         }

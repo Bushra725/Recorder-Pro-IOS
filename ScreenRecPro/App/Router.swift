@@ -90,34 +90,10 @@ final class Router: ObservableObject {
         case .trash:
             AppAnalytics.selectContent(type: "menu_item", itemId: "menu_trash")
         }
-        if let placement = featureOpenInterstitialPlacement(r) {
-            // Let any media-picker sheet finish dismissing so the interstitial
-            // presents from home, then open the tool after the ad closes.
-            onMain(after: 0.45) {
-                AdsManager.shared.showFeatureOpenInterstitial(placement: placement) {
-                    Router.shared.route = r
-                }
-            }
-        } else {
-            route = r
-        }
+        route = r
     }
 
-    /// Placement for the interstitial shown when these tools open.
-    private func featureOpenInterstitialPlacement(_ r: Route) -> String? {
-        switch r {
-        case .studio(_, .edit): return "open_edit_video"
-        case .studio(_, .captions): return "open_auto_captions"
-        case .studio(_, .merge): return "open_merge_video_photo"
-        case .trim(_, .trim): return "open_trim_video"
-        case .trim(_, .compress): return "open_video_compress"
-        case .trim(_, .gif): return "open_video_to_gif"
-        case .photoEditor(_, let brush): return brush ? nil : "open_edit_photo"
-        default: return nil
-        }
-    }
-
-    /// Closes the current screen and counts it as a "leave" for the interstitial cadence.
+    /// Interstitials show only when the user returns home from a feature.
     func closeFeature() {
         route = nil
         onMain(after: 0.45) {
