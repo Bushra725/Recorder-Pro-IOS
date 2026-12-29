@@ -6,8 +6,9 @@ import UserMessagingPlatform
 /// Port of Android's `ads/AdsManager.kt` + `AppOpenManager.kt`.
 ///
 /// Policy, unchanged from Android:
-///  * Interstitials only when the user *leaves* a finished feature (editor,
-///    player, photo viewer, trim …) — on every N-th leave, never before an action.
+///  * Interstitials when the user opens an edit tool (edit / trim / compress /
+///    merge / captions / photo / gif / file transfer) and when they *leave* a
+///    finished feature — both honor the Remote Config cool-down and session cap.
 ///  * Rewarded: N completed videos → H hours of PRO. Credit comes only from the
 ///    SDK's reward callback, never from dismissal.
 ///  * App-open ad at launch and when returning to the app, never while recording.
@@ -574,6 +575,31 @@ final class AdsManager: NSObject, ObservableObject {
               !RecordingController.shared.isBusy, !RecordingController.shared.captureRequestPending,
               UIApplication.shared.applicationState == .active else { return }
         showAppOpenIfAvailable(placement: "app_launch_deferred")
+    }
+
+    // MARK: - Interstitial on opening an edit tool
+
+    /// Shows an interstitial before the listed edit tools open. If ads are off,
+    /// cooling down, or not loaded, `onDone` runs immediately so the tool is
+    /// never blocked.
+    func showFeatureOpenInterstitial(placement: String, onDone: @escaping () -> Void) {
+        guard adsAllowed, rc.interstitialEnabled else { onDone(); return }
+        if let skipped = interstitialGate() {
+            AppAnalytics.ad(status: "not_ready", format: "interstitial", placement: placement,
+                            errorCode: skipped)
+            onDone(); return
+        }
+        guard canShowFullscreen(), !interstitials.isEmpty,
+              let vc = UIApplication.topViewController() else {
+            AppAnalytics.ad(status: "not_ready", format: "interstitial", placement: placement,
+                            errorCode: interstitials.isEmpty ? "no_fill" : "busy")
+            preload()
+            onDone()
+            return
+        }
+        let ad = interstitials.removeFirst()
+        pendingDone = onDone
+        present(ad, format: "interstitial", placement: placement, unit: ad.adUnitID, from: vc)
     }
 
     // MARK: - Interstitial on leaving a feature
