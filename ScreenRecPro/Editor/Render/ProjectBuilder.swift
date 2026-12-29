@@ -54,7 +54,10 @@ enum ProjectBuilder {
             var ready = spec
             if includeOverlays {
                 for item in state.texts {
-                    _ = TextRenderer.image(for: item, frameHeight: renderSize.height, frameWidth: renderSize.width)
+                    if let cg = TextRenderer.image(for: item, frameHeight: renderSize.height,
+                                                   frameWidth: renderSize.width).cgImage {
+                        ready.overlayImages[item.id] = cg
+                    }
                 }
             }
             if let label = watermarkLabel {

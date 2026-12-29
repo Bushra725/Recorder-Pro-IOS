@@ -22,6 +22,8 @@ struct RenderSpec {
     var watermarkLabel: String?
     /// Pre-rendered on the main thread so the compositor never touches UIKit.
     var watermarkImage: CGImage?
+    /// Pre-rendered text / sticker overlays, keyed by `TextItem.id`.
+    var overlayImages: [Int64: CGImage] = [:]
 
     init(state: StudioState, renderSize: CGSize, includeOverlays: Bool, watermarkLabel: String?) {
         self.renderSize = renderSize
@@ -163,7 +165,15 @@ enum FramePipeline {
         var img = base
         let W = spec.renderSize.width, H = spec.renderSize.height
         for item in spec.texts where item.visible(at: timeMs) {
-            guard let cg = TextRenderer.image(for: item, frameHeight: H, frameWidth: W).cgImage else { continue }
+            let cg: CGImage?
+            if let cached = spec.overlayImages[item.id] {
+                cg = cached
+            } else if Thread.isMainThread {
+                cg = TextRenderer.image(for: item, frameHeight: H, frameWidth: W).cgImage
+            } else {
+                cg = nil
+            }
+            guard let cg else { continue }
             var t = CIImage(cgImage: cg)
             let tw = t.extent.width, th = t.extent.height
             t = t.transformed(by: CGAffineTransform(translationX: -tw / 2, y: -th / 2))
@@ -174,7 +184,12 @@ enum FramePipeline {
                                                      y: (1 - CGFloat(item.y)) * H))
             img = t.composited(over: img)
         }
-        if let cg = spec.watermarkImage ?? spec.watermarkLabel.flatMap({ TextRenderer.watermark($0, frameHeight: H).cgImage }) {
+        let watermarkCG: CGImage? = {
+            if let image = spec.watermarkImage { return image }
+            guard Thread.isMainThread, let label = spec.watermarkLabel else { return nil }
+            return TextRenderer.watermark(label, frameHeight: H).cgImage
+        }()
+        if let cg = watermarkCG {
             let wm = CIImage(cgImage: cg)
             let margin = min(W, H) * 0.035
             img = wm.transformed(by: CGAffineTransform(translationX: W - wm.extent.width - margin, y: margin))

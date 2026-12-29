@@ -52,6 +52,7 @@ enum TextRenderer {
                       showPlaceholder: Bool = false) -> UIImage {
         let key = "\(item.styleKey)|\(Int(item.size * 1000))|\(Int(frameHeight))|\(Int(frameWidth))|\(showPlaceholder)" as NSString
         if let hit = cache.object(forKey: key) { return hit }
+        if !Thread.isMainThread { return UIImage() }
         let fontSize = max(6, CGFloat(item.size) * frameHeight)
         // Keep text inside ~92% of the frame width (padding for outline / shadow).
         let maxWidth = frameWidth > 0
@@ -150,6 +151,7 @@ enum TextRenderer {
     static func watermark(_ label: String, frameHeight: CGFloat) -> UIImage {
         let key = "wm|\(label)|\(Int(frameHeight))" as NSString
         if let hit = cache.object(forKey: key) { return hit }
+        if !Thread.isMainThread { return UIImage() }
         let fontSize = max(10, frameHeight * 0.022)
         let font = UIFont.systemFont(ofSize: fontSize, weight: .bold)
         let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: UIColor.white]

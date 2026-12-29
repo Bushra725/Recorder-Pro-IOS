@@ -119,12 +119,12 @@ enum Exporter {
         }
 
         let needsRender = region != nil || rotation != 0 || watermark != nil
-        if watermark != nil, region == nil, rotation == 0 {
-            // Fast path: overlay the pill on each frame with a reader/writer.
-            // The studio compositor re-encodes through Core Image + UIKit and
-            // is what made watermarking crawl and crash on long captures.
+        if watermark != nil, region == nil {
+            // Fast path: overlay the pill on each decoded frame.
+            // The studio compositor re-encodes every frame and is what made
+            // watermarking crawl and crash, especially on Auto-orientation captures.
             do {
-                return try await WatermarkBurner.burn(url, label: watermark!, mixAllAudio: true)
+                return try await WatermarkBurner.burn(url, label: watermark!, rotationDeg: rotation)
             } catch {
                 // Fall through to the studio compositor if the fast path fails.
             }
@@ -200,7 +200,7 @@ private enum WatermarkBurner {
         .cacheIntermediates: false
     ])
 
-    static func burn(_ url: URL, label: String, mixAllAudio: Bool) async throws -> URL {
+    static func burn(_ url: URL, label: String, rotationDeg: Int) async throws -> URL {
         let asset = AVURLAsset(url: url)
         guard let vTrack = try await asset.loadTracks(withMediaType: .video).first else {
             throw Exporter.Failure.failed("no video")
@@ -211,11 +211,17 @@ private enum WatermarkBurner {
         }
         let natural = try await vTrack.load(.naturalSize)
         let transform = try await vTrack.load(.preferredTransform)
+        let timeRange = try await vTrack.load(.timeRange)
         let rawFps = (try? await vTrack.load(.nominalFrameRate)) ?? 30
         let fps = rawFps.isFinite && rawFps > 0 ? rawFps : 30
         let srcRate = (try? await vTrack.load(.estimatedDataRate)) ?? 0
         let upright = CGRect(origin: .zero, size: natural).applying(transform).size
-        let outSize = CGSize(width: even(abs(upright.width)), height: even(abs(upright.height)))
+        var content = CGSize(width: abs(upright.width), height: abs(upright.height))
+        let turn = ((rotationDeg % 360) + 360) % 360
+        if turn == 90 || turn == 270 {
+            content = CGSize(width: content.height, height: content.width)
+        }
+        let outSize = CGSize(width: even(content.width), height: even(content.height))
         guard outSize.width >= 16, outSize.height >= 16 else {
             throw Exporter.Failure.failed("size")
         }
@@ -232,30 +238,16 @@ private enum WatermarkBurner {
         ))
 
         let reader = try AVAssetReader(asset: asset)
-        let vc = AVMutableVideoComposition()
-        vc.renderSize = outSize
-        vc.frameDuration = CMTime(value: 1, timescale: CMTimeScale(max(15, min(60, fps.rounded()))))
-        let instruction = AVMutableVideoCompositionInstruction()
-        instruction.timeRange = CMTimeRange(start: .zero, duration: duration)
-        let layer = AVMutableVideoCompositionLayerInstruction(assetTrack: vTrack)
-        let scaleX = outSize.width / max(1, abs(upright.width))
-        let scaleY = outSize.height / max(1, abs(upright.height))
-        layer.setTransform(transform.concatenating(CGAffineTransform(scaleX: scaleX, y: scaleY)), at: .zero)
-        instruction.layerInstructions = [layer]
-        vc.instructions = [instruction]
-
-        let vOut = AVAssetReaderVideoCompositionOutput(videoTracks: [vTrack], videoSettings: [
+        let vOut = AVAssetReaderTrackOutput(track: vTrack, outputSettings: [
             kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA
         ])
-        vOut.videoComposition = vc
         guard reader.canAdd(vOut) else { throw Exporter.Failure.failed("reader") }
         reader.add(vOut)
 
         let audioTracks = try await asset.loadTracks(withMediaType: .audio)
         var aOut: AVAssetReaderOutput?
         if !audioTracks.isEmpty {
-            let tracks = mixAllAudio ? audioTracks : Array(audioTracks.prefix(1))
-            let o = AVAssetReaderAudioMixOutput(audioTracks: tracks, audioSettings: [
+            let o = AVAssetReaderAudioMixOutput(audioTracks: audioTracks, audioSettings: [
                 AVFormatIDKey: kAudioFormatLinearPCM
             ])
             if reader.canAdd(o) { reader.add(o); aOut = o }
@@ -301,18 +293,27 @@ private enum WatermarkBurner {
         guard reader.startReading(), writer.startWriting() else {
             throw Exporter.Failure.failed("start")
         }
-        writer.startSession(atSourceTime: .zero)
+        // Captures keep ReplayKit's original PTS, which is almost never zero.
+        let sessionStart = timeRange.start.isNumeric ? timeRange.start : .zero
+        writer.startSession(atSourceTime: sessionStart)
 
         let bounds = CGRect(origin: .zero, size: outSize)
-        try await withThrowingTaskGroup(of: Void.self) { group in
-            group.addTask {
-                try await pumpVideo(output: vOut, input: vIn, adaptor: adaptor,
-                                    writer: writer, overlay: placed, bounds: bounds)
+        do {
+            try await withThrowingTaskGroup(of: Void.self) { group in
+                group.addTask {
+                    try await pumpVideo(output: vOut, input: vIn, adaptor: adaptor, writer: writer,
+                                        overlay: placed, bounds: bounds, transform: transform,
+                                        rotationDeg: turn, outSize: outSize, sessionStart: sessionStart)
+                }
+                if let aOut, let aIn {
+                    group.addTask { await pumpAudio(output: aOut, input: aIn, sessionStart: sessionStart) }
+                }
+                try await group.waitForAll()
             }
-            if let aOut, let aIn {
-                group.addTask { await pumpAudio(output: aOut, input: aIn) }
-            }
-            try await group.waitForAll()
+        } catch {
+            writer.cancelWriting()
+            try? FileManager.default.removeItem(at: out)
+            throw error
         }
 
         if reader.status == .failed {
@@ -330,43 +331,84 @@ private enum WatermarkBurner {
 
     private static func even(_ v: CGFloat) -> CGFloat { max(2, (v / 2).rounded() * 2) }
 
-    private static func pumpVideo(output: AVAssetReaderVideoCompositionOutput,
+    private static func uprightFrame(_ src: CVPixelBuffer, transform: CGAffineTransform,
+                                     rotationDeg: Int, outSize: CGSize) -> CIImage {
+        var img = FramePipeline.upright(CIImage(cvPixelBuffer: src), transform: transform)
+        switch rotationDeg {
+        case 90: img = FramePipeline.normalized(img.oriented(.right))
+        case 180: img = FramePipeline.normalized(img.oriented(.down))
+        case 270: img = FramePipeline.normalized(img.oriented(.left))
+        default: img = FramePipeline.normalized(img)
+        }
+        let e = img.extent
+        if abs(e.width - outSize.width) > 1 || abs(e.height - outSize.height) > 1 {
+            let sx = outSize.width / max(1, e.width)
+            let sy = outSize.height / max(1, e.height)
+            img = FramePipeline.normalized(img.transformed(by: CGAffineTransform(scaleX: sx, y: sy)))
+        }
+        return img
+    }
+
+    private static func makeBuffer(pool: CVPixelBufferPool?, size: CGSize) -> CVPixelBuffer? {
+        var dst: CVPixelBuffer?
+        if let pool {
+            CVPixelBufferPoolCreatePixelBuffer(nil, pool, &dst)
+        }
+        if dst == nil {
+            let attrs: [String: Any] = [
+                kCVPixelBufferIOSurfacePropertiesKey as String: [:] as [String: Any],
+                kCVPixelBufferCGImageCompatibilityKey as String: true,
+                kCVPixelBufferCGBitmapContextCompatibilityKey as String: true
+            ]
+            CVPixelBufferCreate(kCFAllocatorDefault, Int(size.width), Int(size.height),
+                                kCVPixelFormatType_32BGRA, attrs as CFDictionary, &dst)
+        }
+        return dst
+    }
+
+    private static func pumpVideo(output: AVAssetReaderTrackOutput,
                                   input: AVAssetWriterInput,
                                   adaptor: AVAssetWriterInputPixelBufferAdaptor,
                                   writer: AVAssetWriter,
                                   overlay: CIImage,
-                                  bounds: CGRect) async throws {
+                                  bounds: CGRect,
+                                  transform: CGAffineTransform,
+                                  rotationDeg: Int,
+                                  outSize: CGSize,
+                                  sessionStart: CMTime) async throws {
         try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
             let queue = DispatchQueue(label: "watermark.video")
             let gate = BurnGate()
             input.requestMediaDataWhenReady(on: queue) {
                 while input.isReadyForMoreMediaData {
                     if gate.isDone { return }
-                    guard let sample = output.copyNextSampleBuffer() else {
-                        input.markAsFinished()
-                        gate.resume(cont)
-                        return
+                    var stop = false
+                    var failure: Error?
+                    autoreleasepool {
+                        guard let sample = output.copyNextSampleBuffer() else {
+                            stop = true
+                            return
+                        }
+                        guard let src = CMSampleBufferGetImageBuffer(sample) else { return }
+                        let pts = CMSampleBufferGetPresentationTimeStamp(sample)
+                        if pts.isNumeric, CMTimeCompare(pts, sessionStart) < 0 { return }
+                        guard let dst = makeBuffer(pool: adaptor.pixelBufferPool, size: outSize) else {
+                            failure = Exporter.Failure.failed("buffer")
+                            stop = true
+                            return
+                        }
+                        let frame = uprightFrame(src, transform: transform, rotationDeg: rotationDeg, outSize: outSize)
+                        let composed = overlay.composited(over: frame).cropped(to: bounds)
+                        context.render(composed, to: dst, bounds: bounds, colorSpace: CGColorSpaceCreateDeviceRGB())
+                        if !adaptor.append(dst, withPresentationTime: pts) {
+                            failure = Exporter.Failure.failed(writer.error?.localizedDescription)
+                            stop = true
+                        }
                     }
-                    guard let src = CMSampleBufferGetImageBuffer(sample) else { continue }
-                    let pts = CMSampleBufferGetPresentationTimeStamp(sample)
-                    guard let pool = adaptor.pixelBufferPool else {
+                    if stop {
                         input.markAsFinished()
-                        gate.fail(cont, Exporter.Failure.failed("pool"))
-                        return
-                    }
-                    var dst: CVPixelBuffer?
-                    CVPixelBufferPoolCreatePixelBuffer(nil, pool, &dst)
-                    guard let dst else {
-                        input.markAsFinished()
-                        gate.fail(cont, Exporter.Failure.failed("buffer"))
-                        return
-                    }
-                    let frame = CIImage(cvPixelBuffer: src)
-                    let composed = overlay.composited(over: frame).cropped(to: bounds)
-                    context.render(composed, to: dst, bounds: bounds, colorSpace: CGColorSpaceCreateDeviceRGB())
-                    if !adaptor.append(dst, withPresentationTime: pts) {
-                        input.markAsFinished()
-                        gate.fail(cont, Exporter.Failure.failed(writer.error?.localizedDescription))
+                        if let failure { gate.fail(cont, failure) }
+                        else { gate.resume(cont) }
                         return
                     }
                 }
@@ -374,7 +416,8 @@ private enum WatermarkBurner {
         }
     }
 
-    private static func pumpAudio(output: AVAssetReaderOutput, input: AVAssetWriterInput) async {
+    private static func pumpAudio(output: AVAssetReaderOutput, input: AVAssetWriterInput,
+                                  sessionStart: CMTime) async {
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             let queue = DispatchQueue(label: "watermark.audio")
             let gate = BurnGate()
@@ -382,6 +425,8 @@ private enum WatermarkBurner {
                 while input.isReadyForMoreMediaData {
                     if gate.isDone { return }
                     if let sample = output.copyNextSampleBuffer() {
+                        let pts = CMSampleBufferGetPresentationTimeStamp(sample)
+                        if pts.isNumeric, CMTimeCompare(pts, sessionStart) < 0 { continue }
                         if !input.append(sample) {
                             input.markAsFinished()
                             gate.resume(cont)
