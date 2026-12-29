@@ -1,4 +1,6 @@
 import AVFoundation
+import CoreImage
+import CoreVideo
 import UIKit
 
 /// Export helpers: the full studio render, plain trims, and post-capture finishing.
@@ -117,6 +119,16 @@ enum Exporter {
         }
 
         let needsRender = region != nil || rotation != 0 || watermark != nil
+        if watermark != nil, region == nil, rotation == 0 {
+            // Fast path: overlay the pill on each frame with a reader/writer.
+            // The studio compositor re-encodes through Core Image + UIKit and
+            // is what made watermarking crawl and crash on long captures.
+            do {
+                return try await WatermarkBurner.burn(url, label: watermark!, mixAllAudio: true)
+            } catch {
+                // Fall through to the studio compositor if the fast path fails.
+            }
+        }
         if !needsRender && audioTracks <= 1 {
             let ext = url.pathExtension.lowercased() == "mov" ? "mov" : "mp4"
             let out = MediaLibrary.tempURL(ext: ext)
@@ -178,4 +190,237 @@ enum Exporter {
 private final class ExportSessionBox: @unchecked Sendable {
     let session: AVAssetExportSession
     init(_ session: AVAssetExportSession) { self.session = session }
+}
+
+/// Burns the watermark pill onto a capture without the studio compositor.
+/// Reader → Core Image overlay → hardware H.264, one frame at a time.
+private enum WatermarkBurner {
+    private static let context = CIContext(options: [
+        .workingColorSpace: NSNull(),
+        .cacheIntermediates: false
+    ])
+
+    static func burn(_ url: URL, label: String, mixAllAudio: Bool) async throws -> URL {
+        let asset = AVURLAsset(url: url)
+        guard let vTrack = try await asset.loadTracks(withMediaType: .video).first else {
+            throw Exporter.Failure.failed("no video")
+        }
+        let duration = try await asset.load(.duration)
+        guard duration.seconds.isFinite, duration.seconds > 0 else {
+            throw Exporter.Failure.failed("duration")
+        }
+        let natural = try await vTrack.load(.naturalSize)
+        let transform = try await vTrack.load(.preferredTransform)
+        let rawFps = (try? await vTrack.load(.nominalFrameRate)) ?? 30
+        let fps = rawFps.isFinite && rawFps > 0 ? rawFps : 30
+        let srcRate = (try? await vTrack.load(.estimatedDataRate)) ?? 0
+        let upright = CGRect(origin: .zero, size: natural).applying(transform).size
+        let outSize = CGSize(width: even(abs(upright.width)), height: even(abs(upright.height)))
+        guard outSize.width >= 16, outSize.height >= 16 else {
+            throw Exporter.Failure.failed("size")
+        }
+
+        let cg = await MainActor.run {
+            TextRenderer.watermark(label, frameHeight: outSize.height).cgImage
+        }
+        guard let cg else { throw Exporter.Failure.failed("watermark") }
+        let pill = CIImage(cgImage: cg)
+        let margin = min(outSize.width, outSize.height) * 0.035
+        let placed = pill.transformed(by: CGAffineTransform(
+            translationX: outSize.width - pill.extent.width - margin,
+            y: margin
+        ))
+
+        let reader = try AVAssetReader(asset: asset)
+        let vc = AVMutableVideoComposition()
+        vc.renderSize = outSize
+        vc.frameDuration = CMTime(value: 1, timescale: CMTimeScale(max(15, min(60, fps.rounded()))))
+        let instruction = AVMutableVideoCompositionInstruction()
+        instruction.timeRange = CMTimeRange(start: .zero, duration: duration)
+        let layer = AVMutableVideoCompositionLayerInstruction(assetTrack: vTrack)
+        let scaleX = outSize.width / max(1, abs(upright.width))
+        let scaleY = outSize.height / max(1, abs(upright.height))
+        layer.setTransform(transform.concatenating(CGAffineTransform(scaleX: scaleX, y: scaleY)), at: .zero)
+        instruction.layerInstructions = [layer]
+        vc.instructions = [instruction]
+
+        let vOut = AVAssetReaderVideoCompositionOutput(videoTracks: [vTrack], videoSettings: [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA
+        ])
+        vOut.videoComposition = vc
+        guard reader.canAdd(vOut) else { throw Exporter.Failure.failed("reader") }
+        reader.add(vOut)
+
+        let audioTracks = try await asset.loadTracks(withMediaType: .audio)
+        var aOut: AVAssetReaderOutput?
+        if !audioTracks.isEmpty {
+            let tracks = mixAllAudio ? audioTracks : Array(audioTracks.prefix(1))
+            let o = AVAssetReaderAudioMixOutput(audioTracks: tracks, audioSettings: [
+                AVFormatIDKey: kAudioFormatLinearPCM
+            ])
+            if reader.canAdd(o) { reader.add(o); aOut = o }
+        }
+
+        let out = MediaLibrary.tempURL(ext: "mp4")
+        try? FileManager.default.removeItem(at: out)
+        let writer = try AVAssetWriter(outputURL: out, fileType: .mp4)
+        writer.shouldOptimizeForNetworkUse = true
+        let bitrate = max(2_000_000, Int(srcRate > 0 ? srcRate : 6_000_000))
+        let vIn = AVAssetWriterInput(mediaType: .video, outputSettings: [
+            AVVideoCodecKey: AVVideoCodecType.h264,
+            AVVideoWidthKey: Int(outSize.width),
+            AVVideoHeightKey: Int(outSize.height),
+            AVVideoCompressionPropertiesKey: [
+                AVVideoAverageBitRateKey: bitrate,
+                AVVideoExpectedSourceFrameRateKey: Int(fps.rounded()),
+                AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel
+            ]
+        ])
+        vIn.expectsMediaDataInRealTime = false
+        guard writer.canAdd(vIn) else { throw Exporter.Failure.failed("writer") }
+        writer.add(vIn)
+        let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: vIn, sourcePixelBufferAttributes: [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+            kCVPixelBufferWidthKey as String: Int(outSize.width),
+            kCVPixelBufferHeightKey as String: Int(outSize.height),
+            kCVPixelBufferIOSurfacePropertiesKey as String: [:] as [String: Any]
+        ])
+
+        var aIn: AVAssetWriterInput?
+        if aOut != nil {
+            let a = AVAssetWriterInput(mediaType: .audio, outputSettings: [
+                AVFormatIDKey: kAudioFormatMPEG4AAC,
+                AVSampleRateKey: 44_100,
+                AVNumberOfChannelsKey: 2,
+                AVEncoderBitRateKey: 128_000
+            ])
+            a.expectsMediaDataInRealTime = false
+            if writer.canAdd(a) { writer.add(a); aIn = a }
+        }
+
+        guard reader.startReading(), writer.startWriting() else {
+            throw Exporter.Failure.failed("start")
+        }
+        writer.startSession(atSourceTime: .zero)
+
+        let bounds = CGRect(origin: .zero, size: outSize)
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            group.addTask {
+                try await pumpVideo(output: vOut, input: vIn, adaptor: adaptor,
+                                    writer: writer, overlay: placed, bounds: bounds)
+            }
+            if let aOut, let aIn {
+                group.addTask { await pumpAudio(output: aOut, input: aIn) }
+            }
+            try await group.waitForAll()
+        }
+
+        if reader.status == .failed {
+            writer.cancelWriting()
+            try? FileManager.default.removeItem(at: out)
+            throw Exporter.Failure.failed(reader.error?.localizedDescription)
+        }
+        await writer.finishWriting()
+        guard writer.status == .completed else {
+            try? FileManager.default.removeItem(at: out)
+            throw Exporter.Failure.failed(writer.error?.localizedDescription)
+        }
+        return out
+    }
+
+    private static func even(_ v: CGFloat) -> CGFloat { max(2, (v / 2).rounded() * 2) }
+
+    private static func pumpVideo(output: AVAssetReaderVideoCompositionOutput,
+                                  input: AVAssetWriterInput,
+                                  adaptor: AVAssetWriterInputPixelBufferAdaptor,
+                                  writer: AVAssetWriter,
+                                  overlay: CIImage,
+                                  bounds: CGRect) async throws {
+        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+            let queue = DispatchQueue(label: "watermark.video")
+            let gate = BurnGate()
+            input.requestMediaDataWhenReady(on: queue) {
+                while input.isReadyForMoreMediaData {
+                    if gate.isDone { return }
+                    guard let sample = output.copyNextSampleBuffer() else {
+                        input.markAsFinished()
+                        gate.resume(cont)
+                        return
+                    }
+                    guard let src = CMSampleBufferGetImageBuffer(sample) else { continue }
+                    let pts = CMSampleBufferGetPresentationTimeStamp(sample)
+                    guard let pool = adaptor.pixelBufferPool else {
+                        input.markAsFinished()
+                        gate.fail(cont, Exporter.Failure.failed("pool"))
+                        return
+                    }
+                    var dst: CVPixelBuffer?
+                    CVPixelBufferPoolCreatePixelBuffer(nil, pool, &dst)
+                    guard let dst else {
+                        input.markAsFinished()
+                        gate.fail(cont, Exporter.Failure.failed("buffer"))
+                        return
+                    }
+                    let frame = CIImage(cvPixelBuffer: src)
+                    let composed = overlay.composited(over: frame).cropped(to: bounds)
+                    context.render(composed, to: dst, bounds: bounds, colorSpace: CGColorSpaceCreateDeviceRGB())
+                    if !adaptor.append(dst, withPresentationTime: pts) {
+                        input.markAsFinished()
+                        gate.fail(cont, Exporter.Failure.failed(writer.error?.localizedDescription))
+                        return
+                    }
+                }
+            }
+        }
+    }
+
+    private static func pumpAudio(output: AVAssetReaderOutput, input: AVAssetWriterInput) async {
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            let queue = DispatchQueue(label: "watermark.audio")
+            let gate = BurnGate()
+            input.requestMediaDataWhenReady(on: queue) {
+                while input.isReadyForMoreMediaData {
+                    if gate.isDone { return }
+                    if let sample = output.copyNextSampleBuffer() {
+                        if !input.append(sample) {
+                            input.markAsFinished()
+                            gate.resume(cont)
+                            return
+                        }
+                    } else {
+                        input.markAsFinished()
+                        gate.resume(cont)
+                        return
+                    }
+                }
+            }
+        }
+    }
+}
+
+private final class BurnGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var done = false
+    var isDone: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return done
+    }
+    func resume(_ cont: CheckedContinuation<Void, Never>) {
+        lock.lock(); defer { lock.unlock() }
+        guard !done else { return }
+        done = true
+        cont.resume()
+    }
+    func resume(_ cont: CheckedContinuation<Void, Error>) {
+        lock.lock(); defer { lock.unlock() }
+        guard !done else { return }
+        done = true
+        cont.resume()
+    }
+    func fail(_ cont: CheckedContinuation<Void, Error>, _ error: Error) {
+        lock.lock(); defer { lock.unlock() }
+        guard !done else { return }
+        done = true
+        cont.resume(throwing: error)
+    }
 }

@@ -46,8 +46,22 @@ enum ProjectBuilder {
         let content = FramePipeline.contentSize(source: contentSource, state: state)
         let renderSize = FramePipeline.renderSize(content: content, ratio: state.ratio, maxShortEdge: maxShortEdge)
 
-        let spec = RenderSpec(state: state, renderSize: renderSize,
+        var spec = RenderSpec(state: state, renderSize: renderSize,
                               includeOverlays: includeOverlays, watermarkLabel: watermarkLabel)
+        // UIKit text drawing is main-thread only. Rasterise overlays here so
+        // the compositor render queue never calls UIGraphicsImageRenderer.
+        spec = await MainActor.run {
+            var ready = spec
+            if includeOverlays {
+                for item in state.texts {
+                    _ = TextRenderer.image(for: item, frameHeight: renderSize.height, frameWidth: renderSize.width)
+                }
+            }
+            if let label = watermarkLabel {
+                ready.watermarkImage = TextRenderer.watermark(label, frameHeight: renderSize.height).cgImage
+            }
+            return ready
+        }
         let box = SpecBox(spec)
 
         var instructions: [ClipInstruction] = []

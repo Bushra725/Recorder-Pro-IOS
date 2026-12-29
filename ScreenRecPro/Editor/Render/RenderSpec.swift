@@ -20,6 +20,8 @@ struct RenderSpec {
     var adjustMatrix: ColorMatrix
     var texts: [TextItem]
     var watermarkLabel: String?
+    /// Pre-rendered on the main thread so the compositor never touches UIKit.
+    var watermarkImage: CGImage?
 
     init(state: StudioState, renderSize: CGSize, includeOverlays: Bool, watermarkLabel: String?) {
         self.renderSize = renderSize
@@ -37,6 +39,7 @@ struct RenderSpec {
                                saturation: state.saturation, warmth: state.warmth)
         texts = includeOverlays ? state.texts : []
         self.watermarkLabel = watermarkLabel
+        self.watermarkImage = nil
     }
 }
 
@@ -171,7 +174,7 @@ enum FramePipeline {
                                                      y: (1 - CGFloat(item.y)) * H))
             img = t.composited(over: img)
         }
-        if let label = spec.watermarkLabel, let cg = TextRenderer.watermark(label, frameHeight: H).cgImage {
+        if let cg = spec.watermarkImage ?? spec.watermarkLabel.flatMap({ TextRenderer.watermark($0, frameHeight: H).cgImage }) {
             let wm = CIImage(cgImage: cg)
             let margin = min(W, H) * 0.035
             img = wm.transformed(by: CGAffineTransform(translationX: W - wm.extent.width - margin, y: margin))
