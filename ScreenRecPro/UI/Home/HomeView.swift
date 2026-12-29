@@ -80,6 +80,12 @@ struct HomeView: View {
         .overlay(alignment: .top) { EngagementEventHost() }
         .toast($rec.notice)
         .overlay { if post.working { WorkingOverlay(message: post.workingMessage ?? L("please_wait")) } }
+        .analyticsPresented(AppAnalytics.Screen.resultPreview, screenClass: "ResultPreviewAlert",
+                            isPresented: post.lastVideo != nil && router.route == nil,
+                            feature: AppAnalytics.Feature.recording)
+        .analyticsPresented(AppAnalytics.Screen.screenshotResult, screenClass: "ScreenshotResultAlert",
+                            isPresented: post.lastScreenshot != nil && post.lastVideo == nil && router.route == nil,
+                            feature: AppAnalytics.Feature.screenshot)
         .overlay { if facecamActive { FacecamBubble(onClose: { facecamActive = false }) } }
         .overlay {
             if prefs.floatingBall, !rec.capturingScreen {
@@ -222,6 +228,7 @@ struct HomeView: View {
         .sheet(isPresented: $showReviewPrompt) { ReviewPromptView() }
         .sheet(isPresented: Binding(get: { !shareItems.isEmpty }, set: { if !$0 { shareItems = [] } })) {
             ShareSheet(items: shareItems)
+                .analyticsScreen(AppAnalytics.Screen.share, screenClass: "ShareSheet", entry: "sheet")
         }
         .fullScreenCover(item: $router.route) { route in destination(route) }
     }
@@ -244,15 +251,20 @@ struct HomeView: View {
         } message: {
             Text(["ios_tut_1", "ios_tut_2", "ios_tut_3", "ios_tut_4", "ios_tut_5", "ios_tut_6"].map { L($0) }.joined(separator: "\n\n"))
         }
+        .analyticsPresented(AppAnalytics.Screen.howToRecord, screenClass: "HowToRecordAlert", isPresented: showTutorial)
         .alert(L("first_video_title"), isPresented: $showFirstPrompt) {
             Button(L("start_recording")) { AppAnalytics.tap("btn_first_prompt_record", feature: AppAnalytics.Feature.recording)
                                           prefs.firstRecordPromptShown = true; onMain(after: 0.4) { startRecording() } }
             Button(L("maybe_later"), role: .cancel) { AppAnalytics.tap("btn_first_prompt_later"); prefs.firstRecordPromptShown = true }
         } message: { Text(L("ios_first_video_body")) }
+        .analyticsPresented(AppAnalytics.Screen.firstRecordPrompt, screenClass: "FirstRecordPrompt",
+                            isPresented: showFirstPrompt, feature: AppAnalytics.Feature.recording)
         .alert(L("action_screenshot"), isPresented: $showScreenshotHint) {
             Button(L("start_recording")) { onMain(after: 0.4) { startRecording() } }
             Button(L("cancel"), role: .cancel) {}
         } message: { Text(L("ios_screenshot_hint_record")) }
+        .analyticsPresented(AppAnalytics.Screen.screenshotHint, screenClass: "ScreenshotHintAlert",
+                            isPresented: showScreenshotHint, feature: AppAnalytics.Feature.screenshot)
         .alert(L("live_rtmp_title"), isPresented: $showLiveInfo) {
             Button(L("live_youtube_sub")) {
                 UIApplication.shared.open(URL(string: "https://studio.youtube.com")!)
@@ -260,6 +272,8 @@ struct HomeView: View {
             Button(L("start_recording")) { onMain(after: 0.4) { startRecording() } }
             Button(L("cancel"), role: .cancel) {}
         } message: { Text(L("live_rtmp_body")) }
+        .analyticsPresented(AppAnalytics.Screen.liveInfo, screenClass: "LiveInfoAlert",
+                            isPresented: showLiveInfo, feature: AppAnalytics.Feature.recording)
         .alert(L("toast_recording_stopped"), isPresented: Binding(
             get: { post.lastVideo != nil && router.route == nil },
             set: { if !$0 { post.lastVideo = nil } })) {
@@ -428,7 +442,7 @@ struct HomeView: View {
     private func enableBrush() {
         guard !brushActive else { return }
         AppAnalytics.featureStart(AppAnalytics.Feature.brush)
-        AppAnalytics.featureStep(AppAnalytics.Feature.brush, step: 1, name: "canvas_opened")
+        AppAnalytics.featureStep(AppAnalytics.Feature.brush, step: 1, name: "file_selected")
         rec.notice = L("ios_brush_overlay_on")
         withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) { brushActive = true }
     }
@@ -629,6 +643,7 @@ struct WorkingOverlay: View {
             .frame(maxWidth: 280)
             .background(Brand.surface, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
         }
+        .analyticsScreen(AppAnalytics.Screen.processing, screenClass: "WorkingOverlay", entry: "auto", exit: { "auto" })
     }
 }
 

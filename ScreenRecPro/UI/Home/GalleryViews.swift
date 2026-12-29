@@ -227,7 +227,10 @@ struct MediaActionSheet: View {
             action("trash", L("delete"), danger: true) { AppAnalytics.tap("btn_delete"); confirmDelete = true }
             Spacer()
         }
-        .sheet(isPresented: $share) { ShareSheet(items: [item.url]) }
+        .sheet(isPresented: $share) {
+            ShareSheet(items: [item.url])
+                .analyticsScreen(AppAnalytics.Screen.share, screenClass: "ShareSheet", entry: "sheet")
+        }
         .alert(L("rename"), isPresented: $renaming) {
             TextField(L("rename"), text: $newName)
             Button(L("save")) {
@@ -241,6 +244,7 @@ struct MediaActionSheet: View {
             }
             Button(L("cancel"), role: .cancel) {}
         }
+        .analyticsPresented(AppAnalytics.Screen.renameDialog, screenClass: "RenameAlert", isPresented: renaming)
         .confirmationDialog(L("delete"), isPresented: $confirmDelete, titleVisibility: .visible) {
             Button(L("delete"), role: .destructive) {
                 SoundFx.dismiss()

@@ -71,6 +71,7 @@ struct EditTabView: View {
         }
         .sheet(isPresented: Binding(get: { !shareURLs.isEmpty }, set: { if !$0 { shareURLs = [] } })) {
             ShareSheet(items: shareURLs)
+                .analyticsScreen(AppAnalytics.Screen.share, screenClass: "ShareSheet", entry: "sheet")
         }
     }
 
@@ -116,7 +117,7 @@ struct EditTabView: View {
         case .fileTransfer:
             AppAnalytics.featureStart(AppAnalytics.Feature.fileTransfer)
             AppAnalytics.featureStep(AppAnalytics.Feature.fileTransfer, step: 1, name: "files_selected")
-            AppAnalytics.featureStep(AppAnalytics.Feature.fileTransfer, step: 2, name: "share_sheet_opened")
+            AppAnalytics.featureStep(AppAnalytics.Feature.fileTransfer, step: 2, name: "processing_started")
             AppAnalytics.featureComplete(AppAnalytics.Feature.fileTransfer, status: "success",
                                          outputAction: "shared_external", dataTypes: "mixed", itemCount: urls.count)
             shareURLs = urls

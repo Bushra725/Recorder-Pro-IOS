@@ -169,10 +169,19 @@ final class MediaLibrary: ObservableObject {
     /// Saves into the Photos library with add-only access (no read access to
     /// the user's other pictures is ever requested).
     nonisolated static func saveToPhotos(_ url: URL, isVideo: Bool) async {
+        let before = PHPhotoLibrary.authorizationStatus(for: .addOnly)
+        if before == .notDetermined {
+            await MainActor.run {
+                AppAnalytics.permission(type: "storage_media", status: "prompt_shown",
+                                        trigger: "feature_click")
+            }
+        }
         let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
         let granted = status == .authorized || status == .limited
-        await MainActor.run {
-            AppAnalytics.permissionResult(permission: "photos", granted: granted)
+        if before == .notDetermined {
+            await MainActor.run {
+                AppAnalytics.permissionResult(permission: "photos", granted: granted)
+            }
         }
         guard granted else {
             await MainActor.run {

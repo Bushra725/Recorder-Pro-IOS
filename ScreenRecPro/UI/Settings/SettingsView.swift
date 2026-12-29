@@ -174,7 +174,10 @@ struct SettingsView: View {
             optionSheet(kind)
                 .analyticsScreen(AppAnalytics.Screen.optionSheet + "_" + kind.rawValue, screenClass: "OptionSheet", entry: "settings_row")
         }
-        .sheet(isPresented: $share) { ShareSheet(items: [AppConfig.appStoreURL]) }
+        .sheet(isPresented: $share) {
+            ShareSheet(items: [AppConfig.appStoreURL])
+                .analyticsScreen(AppAnalytics.Screen.share, screenClass: "ShareSheet", entry: "sheet")
+        }
         .sheet(isPresented: $showPrivacy) {
             PrivacySheet()
                 .analyticsScreen(AppAnalytics.Screen.privacy, screenClass: "PrivacySheet", entry: "settings_row")
@@ -184,6 +187,8 @@ struct SettingsView: View {
             Button(L("save")) { AppAnalytics.tap("btn_watermark_text_save"); prefs.watermarkText = String(watermarkDraft.prefix(40)) }
             Button(L("cancel"), role: .cancel) {}
         } message: { Text(L("watermark_text_hint")) }
+        .analyticsPresented(AppAnalytics.Screen.watermarkText, screenClass: "WatermarkTextAlert",
+                            isPresented: editingWatermark)
     }
 
     // MARK: - Banner

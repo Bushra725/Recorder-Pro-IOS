@@ -76,13 +76,13 @@ final class Router: ObservableObject {
         case .photoEditor(_, let brush):
             AppAnalytics.featureStart(AppAnalytics.Feature.photoEditor)
             AppAnalytics.featureStep(AppAnalytics.Feature.photoEditor, step: 1,
-                                     name: brush ? "file_selected_brush" : "file_selected")
+                                     name: "file_selected")
         case .facecam:
             AppAnalytics.featureStart(AppAnalytics.Feature.facecam)
             AppAnalytics.featureStep(AppAnalytics.Feature.facecam, step: 1, name: "file_selected")
         case .brush:
             AppAnalytics.featureStart(AppAnalytics.Feature.brush)
-            AppAnalytics.featureStep(AppAnalytics.Feature.brush, step: 1, name: "canvas_opened")
+            AppAnalytics.featureStep(AppAnalytics.Feature.brush, step: 1, name: "file_selected")
         case .player:
             AppAnalytics.mediaOpened(mediaType: "video")
         case .photoViewer:

@@ -34,6 +34,8 @@ struct BrushCanvasView: View {
         .alert(L("trim_saved_title"), isPresented: $showSaved) {
             Button(L("done"), role: .cancel) { AppAnalytics.tap("btn_saved_done") }
         } message: { Text(L("ios_export_saved_body")) }
+        .analyticsPresented(AppAnalytics.Screen.exportSaved, screenClass: "ExportSavedAlert",
+                            isPresented: showSaved, feature: AppAnalytics.Feature.brush)
         .photosPicker(isPresented: $pickBackground, selection: $photoItem, matching: .images)
         .onChange(of: photoItem) { item in
             guard let item else { return }

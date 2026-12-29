@@ -40,7 +40,10 @@ struct PlayerView: View {
             p.play()
         }
         .onDisappear { player?.pause() }
-        .sheet(isPresented: $share) { ShareSheet(items: [url]) }
+        .sheet(isPresented: $share) {
+            ShareSheet(items: [url])
+                .analyticsScreen(AppAnalytics.Screen.share, screenClass: "ShareSheet", entry: "sheet")
+        }
         .confirmationDialog(L("delete"), isPresented: $confirmDelete) {
             Button(L("delete"), role: .destructive) {
                 AppAnalytics.mediaDeleted(mediaType: "video")
@@ -126,7 +129,10 @@ struct PhotoViewerView: View {
             .toolbarColorScheme(.dark, for: .bottomBar, .navigationBar)
         }
         .analyticsScreen(AppAnalytics.Screen.photoViewer, screenClass: "PhotoViewerView", entry: "home_card")
-        .sheet(isPresented: $share) { ShareSheet(items: [url]) }
+        .sheet(isPresented: $share) {
+            ShareSheet(items: [url])
+                .analyticsScreen(AppAnalytics.Screen.share, screenClass: "ShareSheet", entry: "sheet")
+        }
         .confirmationDialog(L("delete"), isPresented: $confirmDelete) {
             Button(L("delete"), role: .destructive) {
                 AppAnalytics.mediaDeleted(mediaType: MediaLibrary.kindOf(url) == .gif ? "gif" : "photo")

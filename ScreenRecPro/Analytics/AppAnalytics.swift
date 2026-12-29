@@ -7,6 +7,7 @@ import Foundation
 /// Event names, parameters and values follow the shared product analytics
 /// sheet (same taxonomy as the Android build):
 ///
+///   app_session_start                new session after close / 30 min idle (session_no)
 ///   screen_view / screen_exit        every main screen and sub-screen (ScreenTracker)
 ///   select_content                   every button / tab / toggle / chip / card tap
 ///   feature_start → feature_step_progress → feature_complete   every tool funnel
@@ -15,7 +16,7 @@ import Foundation
 ///   tutorial_begin / onboarding_step / tutorial_complete
 ///   view_promotion / begin_checkout / purchase / subscription_event
 ///   app_error                        with breadcrumbs (previous_screen / previous_action)
-///   user properties                  subscription_tier, is_paying_user
+///   user properties                  app_sessions, subscription_tier, is_paying_user
 ///
 /// Booleans are sent as "true" / "false" strings. Counts, seconds and sizes
 /// are numeric so they can be registered as GA4 custom metrics.
@@ -79,13 +80,68 @@ enum AppAnalytics {
         static let privacy = "privacy_sheet"
         static let optionSheet = "setting_option_sheet"
         static let exportPreview = "export_preview_screen"
+        static let share = "share_sheet"
+        static let processing = "processing_screen"
+        static let resultPreview = "result_preview_screen"
+        static let screenshotResult = "screenshot_result_screen"
+        static let firstRecordPrompt = "first_record_prompt"
+        static let howToRecord = "how_to_record_dialog"
+        static let screenshotHint = "screenshot_hint_dialog"
+        static let liveInfo = "live_info_dialog"
+        static let watermarkText = "watermark_text_dialog"
+        static let leaveEditor = "leave_editor_dialog"
+        static let exportSaved = "export_saved_dialog"
+        static let renameDialog = "rename_dialog"
+        static let facecamBubble = "facecam_bubble_screen"
+        static func studioPanel(_ tool: String) -> String { "studio_panel_\(tool)" }
+        static func photoPanel(_ tool: String) -> String { "photo_panel_\(tool)" }
     }
 
     // MARK: - Core
 
+    /// GA4's default inactivity window. A brief background / relaunch keeps
+    /// the same session; a new `app_session_start` waits until this elapses.
+    static let sessionTimeout: TimeInterval = 30 * 60
+    private static let sessionCountKey = "ga4_app_sessions"
+    private static let sessionActiveKey = "ga4_session_last_active"
+    private static var sessionOpen = false
+
     static func start() {
         Analytics.setAnalyticsCollectionEnabled(true)
+        Analytics.setSessionTimeoutInterval(sessionTimeout)
         ScreenTracker.shared.activate()
+        resumeOrStartSession()
+    }
+
+    /// Continues the current session when the app was only briefly away.
+    /// Starts a new session after a close or idle period longer than
+    /// `sessionTimeout`.
+    static func resumeOrStartSession() {
+        let now = Date().timeIntervalSince1970
+        let last = UserDefaults.standard.double(forKey: sessionActiveKey)
+        let idle = last > 0 ? now - last : .infinity
+        if idle < sessionTimeout, UserDefaults.standard.integer(forKey: sessionCountKey) > 0 {
+            sessionOpen = true
+            markSessionActive()
+            let n = UserDefaults.standard.integer(forKey: sessionCountKey)
+            Analytics.setUserProperty(String(n), forName: "app_sessions")
+            return
+        }
+        let n = UserDefaults.standard.integer(forKey: sessionCountKey) + 1
+        UserDefaults.standard.set(n, forKey: sessionCountKey)
+        Analytics.setUserProperty(String(n), forName: "app_sessions")
+        sessionOpen = true
+        markSessionActive()
+        log("app_session_start", [
+            "session_no": n,
+            "screen_name": ScreenTracker.shared.currentScreen
+        ])
+    }
+
+    /// Persist the last activity time so a kill + quick relaunch is still
+    /// the same session.
+    static func markSessionActive() {
+        UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: sessionActiveKey)
     }
 
     /// Sanitises and sends one event. Keys ≤ 40 chars, strings ≤ 100 chars,
@@ -149,12 +205,20 @@ enum AppAnalytics {
         let tracker = ScreenTracker.shared
         tracker.recordAction(itemId)
         log(AnalyticsEventSelectContent, [
-            AnalyticsParameterContentType: type,
+            AnalyticsParameterContentType: sheetContentType(type),
             AnalyticsParameterItemID: itemId,
             "screen_name": screen ?? tracker.currentScreen,
             "feature_category": feature ?? tracker.currentFeature,
             "selection_value": value.isEmpty ? "none" : value
         ])
+    }
+
+    /// Sheet `content_type`: button, bottom_tab, toggle, chip, card.
+    private static func sheetContentType(_ type: String) -> String {
+        switch type {
+        case "button", "bottom_tab", "toggle", "chip", "card": return type
+        default: return "button"
+        }
     }
 
     static func tap(_ itemId: String, screen: String? = nil, feature: String? = nil, value: String = "none") {
@@ -179,9 +243,13 @@ enum AppAnalytics {
         ])
     }
 
-    /// Sheet: feature_category, step_number, step_name — nothing else.
+    /// Sheet: feature_category, step_number, step_name.
     static func featureStep(_ feature: String, step: Int, name: String) {
-        log("feature_step_progress", ["feature_category": feature, "step_number": step, "step_name": name])
+        log("feature_step_progress", [
+            "feature_category": feature,
+            "step_number": step,
+            "step_name": name
+        ])
     }
 
     /// - status: success, failed, cancelled
@@ -190,41 +258,101 @@ enum AppAnalytics {
                                 outputAction: String = "none", dataTypes: String = "none",
                                 itemCount: Int = 1) {
         ScreenTracker.shared.featureFinished(feature)
+        let sheetStatus: String
+        switch status {
+        case "success", "failed", "cancelled": sheetStatus = status
+        default: sheetStatus = "failed"
+        }
         log("feature_complete", [
             "feature_category": feature,
-            "status": status,
+            "status": sheetStatus,
             "duration_sec": max(0, durationSec),
-            "error_reason": errorReason.isEmpty ? "none" : errorReason,
+            "error_reason": sheetStatus == "success" ? "none" : (errorReason.isEmpty ? "none" : errorReason),
             "data_size_mb": (dataSizeMb * 100).rounded() / 100,
-            "output_action": outputAction,
-            "data_types": dataTypes,
+            "output_action": sheetOutputAction(outputAction),
+            "data_types": sheetDataTypes(dataTypes),
             "item_count": max(0, itemCount)
         ])
     }
 
+    private static func sheetOutputAction(_ value: String) -> String {
+        switch value {
+        case "saved_to_device", "shared_external", "transfer_done", "none": return value
+        default: return "none"
+        }
+    }
+
+    private static func sheetDataTypes(_ value: String) -> String {
+        switch value {
+        case "photos_videos", "contacts", "apps", "documents", "mixed", "none": return value
+        case "videos", "photos", "gif", "video", "photo": return "photos_videos"
+        default: return value.isEmpty ? "none" : "photos_videos"
+        }
+    }
+
     // MARK: - custom_ads
 
-    /// - status: requested, loaded, load_failed, shown, not_ready, show_failed,
-    ///           clicked, dismissed, reward_earned, skipped_pro, skipped_cooldown, skipped_disabled
+    /// Sheet `ad_status` is `shown` or `not_ready`. Load / present failures and
+    /// missed show attempts all become `not_ready` with an `error_code`.
+    /// Preload chatter (`requested`, `loaded`, `impression` …) is dropped.
+    private static var lastNotReadyKey = ""
+
     static func ad(status: String, format: String, placement: String, unitId: String = "",
                    network: String? = nil, errorCode: String = "none", elapsedMs: Int? = nil) {
-        var p: [String: Any] = [
-            "placement": placement,
-            "ad_status": status,
-            "ad_format": format,
-            "screen_name": ScreenTracker.shared.currentScreen,
-            "feature_category": ScreenTracker.shared.currentFeature,
-            "ad_network": normalizeNetwork(network),
-            "error_code": errorCode.isEmpty ? "none" : errorCode
-        ]
-        if !unitId.isEmpty { p["ad_unit"] = unitId }
-        if let elapsedMs { p["elapsed_ms"] = max(0, elapsedMs) }
-        if status == "shown" || status == "clicked" { ScreenTracker.shared.recordAction("viewed_ad") }
+        _ = unitId
+        _ = elapsedMs
+        let sheetStatus: String
+        switch status {
+        case "shown":
+            sheetStatus = "shown"
+        case "not_ready", "load_failed", "show_failed":
+            sheetStatus = "not_ready"
+        default:
+            if status.hasPrefix("skipped") { sheetStatus = "not_ready" }
+            else { return }
+        }
+        if sheetStatus == "shown" { ScreenTracker.shared.recordAction("viewed_ad") }
         // Remote Config `ads_enabled = false` must silence ad telemetry as well
         // as ad requests. Otherwise DebugView fills with custom_ads after the
         // kill switch is published.
         guard RemoteConfigManager.adsEnabledNow else { return }
-        log("custom_ads", p)
+        let code = sheetAdError(status: status, sheetStatus: sheetStatus, errorCode: errorCode)
+        if sheetStatus == "not_ready" {
+            let key = "\(format)|\(placement)|\(code)"
+            if key == lastNotReadyKey { return }
+            lastNotReadyKey = key
+        } else {
+            lastNotReadyKey = ""
+        }
+        log("custom_ads", [
+            "placement": placement.isEmpty ? "none" : placement,
+            "ad_status": sheetStatus,
+            "ad_format": sheetAdFormat(format),
+            "screen_name": ScreenTracker.shared.currentScreen,
+            "feature_category": ScreenTracker.shared.currentFeature,
+            "ad_network": normalizeNetwork(network),
+            "error_code": code
+        ])
+    }
+
+    private static func sheetAdFormat(_ format: String) -> String {
+        switch format {
+        case "interstitial", "rewarded": return format
+        case "rewarded_interstitial": return "rewarded"
+        case "banner", "native", "app_open": return format
+        default: return format.isEmpty ? "none" : format
+        }
+    }
+
+    private static func sheetAdError(status: String, sheetStatus: String, errorCode: String) -> String {
+        if sheetStatus == "shown" { return "none" }
+        let raw = errorCode.trimmingCharacters(in: .whitespacesAndNewlines)
+        if raw.isEmpty || raw == "none" {
+            if status.hasPrefix("skipped") { return status }
+            return "no_fill"
+        }
+        if raw == "no_fill" || raw == "not_loaded" { return "no_fill" }
+        return String(raw.prefix(100))
     }
 
     static func normalizeNetwork(_ className: String?) -> String {
@@ -324,11 +452,11 @@ enum AppAnalytics {
     }
 
     /// - type: completed_all_steps, skipped_early
-    static func tutorialComplete(type: String, totalSec: Int) {
+    static func tutorialComplete(type: String, totalSec: Int, screen: String? = nil) {
         log(AnalyticsEventTutorialComplete, [
             "completion_type": type,
             "total_time_sec": max(0, totalSec),
-            "screen_name": ScreenTracker.shared.currentScreen
+            "screen_name": screen ?? ScreenTracker.shared.currentScreen
         ])
     }
 
@@ -422,11 +550,11 @@ enum AppAnalytics {
     // Recording funnel
     static func recordRequested(source: String, captureMode: String = "broadcast") {
         featureStart(Feature.recording, sourceScreen: source == "home" ? ScreenTracker.shared.currentScreen : source)
-        featureStep(Feature.recording, step: 1, name: "record_requested")
+        featureStep(Feature.recording, step: 1, name: "file_selected")
     }
 
     static func broadcastPickerShown() {
-        featureStep(Feature.recording, step: 2, name: "broadcast_picker_shown")
+        featureStep(Feature.recording, step: 2, name: "quality_chosen")
     }
 
     static func recordAudioChoice(_ audioMode: String) {
@@ -440,7 +568,7 @@ enum AppAnalytics {
         // feature_step_progress to its three parameters).
         let settings = "\(resolution == 0 ? "native" : "\(resolution)p")_\(fps)fps_\(audioMode.lowercased())_\(orientation.lowercased())"
         selectContent(type: "chip", itemId: "chip_capture_settings", feature: Feature.recording, value: settings)
-        featureStep(Feature.recording, step: 3, name: "recording_started")
+        featureStep(Feature.recording, step: 3, name: "processing_started")
     }
 
     /// Broadcast picker dismissed / never started: close the funnel.
@@ -460,7 +588,7 @@ enum AppAnalytics {
         featureComplete(Feature.recording, status: "success",
                         durationSec: Int(durationMs / 1000),
                         dataSizeMb: Double(sizeKb) / 1024,
-                        outputAction: "saved_to_device", dataTypes: "videos", itemCount: 1)
+                        outputAction: "saved_to_device", dataTypes: "photos_videos", itemCount: 1)
     }
 
     static func recordFailed(captureMode: String = "broadcast", reason: String, errorCode: String = "") {
@@ -486,12 +614,12 @@ enum AppAnalytics {
     static func screenshotTaken(source: String) {
         tap("btn_screenshot", feature: Feature.screenshot)
         featureStart(Feature.screenshot, sourceScreen: source)
-        featureStep(Feature.screenshot, step: 1, name: "screenshot_requested")
+        featureStep(Feature.screenshot, step: 1, name: "file_selected")
     }
 
     static func screenshotSaved(sizeKb: Int) {
         featureComplete(Feature.screenshot, status: "success", dataSizeMb: Double(sizeKb) / 1024,
-                        outputAction: "saved_to_device", dataTypes: "photos", itemCount: 1)
+                        outputAction: "saved_to_device", dataTypes: "photos_videos", itemCount: 1)
     }
 
     // Media
@@ -524,21 +652,18 @@ enum AppAnalytics {
         let f = feature(forEditor: editor)
         if resolution > 0 {
             selectContent(type: "chip", itemId: "chip_export_resolution", feature: f, value: "\(resolution)p")
+            featureStep(f, step: 2, name: "quality_chosen")
+            featureStep(f, step: 3, name: "processing_started")
+        } else {
+            featureStep(f, step: 2, name: "processing_started")
         }
-        featureStep(f, step: 2, name: "processing_started")
     }
 
     static func exportCompleted(editor: String, elapsedMs: Int64, sizeKb: Int, itemCount: Int = 1) {
         let f = feature(forEditor: editor)
-        let types: String
-        switch f {
-        case Feature.photoEditor, Feature.brush: types = "photos"
-        case Feature.gif: types = "gif"
-        default: types = "videos"
-        }
         featureComplete(f, status: "success", durationSec: Int(elapsedMs / 1000),
                         dataSizeMb: Double(sizeKb) / 1024, outputAction: "saved_to_device",
-                        dataTypes: types, itemCount: itemCount)
+                        dataTypes: "photos_videos", itemCount: itemCount)
     }
 
     static func exportFailed(editor: String, reason: String, errorCode: String = "") {

@@ -16,6 +16,7 @@ struct OnboardingView: View {
     @State private var pageEnteredAt = Date()
     @State private var startedAt = Date()
     @State private var visibleStep = 0
+    @State private var leaveAction = "next_clicked"
     @ObservedObject private var localizer = Localizer.shared
 
     /// `onboarding_step.step_name` per panel (sheet vocabulary).
@@ -49,7 +50,7 @@ struct OnboardingView: View {
                     if page < pages.count - 1 {
                         Button(L("skip")) {
                             AppAnalytics.tap("btn_skip", value: "\(page + 1)")
-                            finish(skipped: true)
+                            finish(skipped: true, action: "skipped")
                         }
                             .foregroundStyle(Brand.textMuted)
                     }
@@ -66,9 +67,9 @@ struct OnboardingView: View {
                         DragGesture(minimumDistance: 40)
                             .onEnded { value in
                                 if value.translation.width < -50, page < pages.count - 1 {
-                                    go(to: page + 1)
+                                    go(to: page + 1, action: "swiped")
                                 } else if value.translation.width > 50, page > 0 {
-                                    go(to: page - 1)
+                                    go(to: page - 1, action: "swiped")
                                 }
                             }
                     )
@@ -87,10 +88,10 @@ struct OnboardingView: View {
                     SoundFx.tick()
                     if page < pages.count - 1 {
                         AppAnalytics.tap("btn_next", value: "\(page + 1)")
-                        go(to: page + 1)
+                        go(to: page + 1, action: "next_clicked")
                     } else {
                         AppAnalytics.tap("btn_get_started")
-                        finish(skipped: false)
+                        finish(skipped: false, action: "next_clicked")
                     }
                 }
                 .buttonStyle(PrimaryButtonStyle())
@@ -110,7 +111,9 @@ struct OnboardingView: View {
             PushManager.shared.applicationDidBecomeActive()
         }
         .onDisappear {
-            leaveVisibleStep()
+            // finish() already closed the last panel; this only covers a
+            // system teardown that skips Get Started / Skip.
+            if visibleStep != 0 { leaveVisibleStep(action: "skipped") }
         }
     }
 
@@ -140,50 +143,59 @@ struct OnboardingView: View {
         .contentShape(Rectangle())
     }
 
-    private func go(to newPage: Int) {
+    private func go(to newPage: Int, action: String) {
         guard newPage != page, pages.indices.contains(newPage) else { return }
+        leaveAction = action
         withAnimation(.easeInOut) { page = newPage }
         showStep(newPage, entry: "auto", beginsTutorial: false)
     }
 
-    /// Shows one panel with that panel's own `screen_name`:
-    /// first page: screen_view → tutorial_begin → onboarding_step → permissions
-    /// later pages: screen_exit(previous) → screen_view → onboarding_step
-    /// `screen_view` comes first so `tutorial_begin.screen_name` is the
-    /// onboarding panel, not the splash screen that was showing before.
+    /// First panel:
+    /// tutorial_begin → onboarding_step(viewed) → screen_view → permissions
+    /// Later panels:
+    /// onboarding_step(leave) → screen_exit(previous) → onboarding_step(viewed) → screen_view
+    /// Splash has already logged screen_view / screen_exit before this view appears.
     private func showStep(_ index: Int, entry: String, beginsTutorial: Bool) {
         let step = index + 1
         let screen = AppAnalytics.Screen.onboardingPage(step)
         if visibleStep != 0, visibleStep != step {
+            let spent = Int(Date().timeIntervalSince(pageEnteredAt))
+            AppAnalytics.onboardingStep(step: visibleStep, name: stepNames[visibleStep - 1],
+                                        action: leaveAction, timeSpentSec: spent)
             ScreenTracker.shared.exit(AppAnalytics.Screen.onboardingPage(visibleStep), exitType: "auto")
         }
         visibleStep = step
         pageEnteredAt = Date()
+        if beginsTutorial {
+            AppAnalytics.tutorialBegin(type: "first_launch_intro", screen: screen)
+        }
+        AppAnalytics.onboardingStep(step: step, name: stepNames[index], action: "viewed", timeSpentSec: 0)
         ScreenTracker.shared.enter(screen,
                                    screenClass: "Onboarding.\(stepNames[index])",
                                    feature: AppAnalytics.Feature.navigation,
                                    entryMethod: entry)
         if beginsTutorial {
-            AppAnalytics.tutorialBegin(type: "first_launch_intro", screen: screen)
-        }
-        AppAnalytics.onboardingStep(step: step, name: stepNames[index], action: "viewed", timeSpentSec: 0)
-        if beginsTutorial {
-            // Consent / ATT after this panel is on screen, so permission_event
-            // carries screen_name = onboarding_screen_1 and lands before screen_exit.
+            // Consent / ATT after this panel's screen_view, so permission_event
+            // carries screen_name = onboarding_screen_1.
             AdsManager.shared.markLaunchScreensReady()
         }
     }
 
-    private func leaveVisibleStep() {
+    private func leaveVisibleStep(action: String) {
         guard visibleStep != 0 else { return }
+        let spent = Int(Date().timeIntervalSince(pageEnteredAt))
+        AppAnalytics.onboardingStep(step: visibleStep, name: stepNames[visibleStep - 1],
+                                    action: action, timeSpentSec: spent)
         ScreenTracker.shared.exit(AppAnalytics.Screen.onboardingPage(visibleStep), exitType: "auto")
         visibleStep = 0
     }
 
-    private func finish(skipped: Bool = false) {
+    private func finish(skipped: Bool = false, action: String) {
+        let lastScreen = visibleStep == 0 ? AppAnalytics.Screen.onboarding : AppAnalytics.Screen.onboardingPage(visibleStep)
+        leaveVisibleStep(action: action)
         AppAnalytics.tutorialComplete(type: skipped ? "skipped_early" : "completed_all_steps",
-                                      totalSec: Int(Date().timeIntervalSince(startedAt)))
-        leaveVisibleStep()
+                                      totalSec: Int(Date().timeIntervalSince(startedAt)),
+                                      screen: lastScreen)
         Prefs.shared.onboardingDone = true
         onDone()
     }

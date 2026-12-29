@@ -77,8 +77,20 @@ enum SpeechCaptioner {
     }
 
     private static func authorize() async throws {
+        let before = SFSpeechRecognizer.authorizationStatus()
+        if before == .notDetermined {
+            await MainActor.run {
+                AppAnalytics.permission(type: "speech_recognition", status: "prompt_shown",
+                                        feature: AppAnalytics.Feature.captions, trigger: "feature_click")
+            }
+        }
         let status: SFSpeechRecognizerAuthorizationStatus = await withCheckedContinuation { cont in
             SFSpeechRecognizer.requestAuthorization { cont.resume(returning: $0) }
+        }
+        if before == .notDetermined {
+            await MainActor.run {
+                AppAnalytics.permissionResult(permission: "speech_recognition", granted: status == .authorized)
+            }
         }
         guard status == .authorized else { throw Failure.denied }
     }

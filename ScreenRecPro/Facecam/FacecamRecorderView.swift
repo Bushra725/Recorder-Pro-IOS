@@ -195,11 +195,25 @@ final class FacecamCamera: NSObject, ObservableObject, AVCaptureFileOutputRecord
     private var completion: ((URL?, TimeInterval) -> Void)?
 
     func configure() async {
+        let camBefore = AVCaptureDevice.authorizationStatus(for: .video)
+        if camBefore == .notDetermined {
+            AppAnalytics.permission(type: "camera", status: "prompt_shown",
+                                    feature: AppAnalytics.Feature.facecam, trigger: "feature_click")
+        }
         let camOK = await AVCaptureDevice.requestAccess(for: .video)
-        AppAnalytics.permissionResult(permission: "camera", granted: camOK)
+        if camBefore == .notDetermined {
+            AppAnalytics.permissionResult(permission: "camera", granted: camOK)
+        }
         guard camOK else { return }
+        let micBefore = AVCaptureDevice.authorizationStatus(for: .audio)
+        if micBefore == .notDetermined {
+            AppAnalytics.permission(type: "microphone", status: "prompt_shown",
+                                    feature: AppAnalytics.Feature.facecam, trigger: "feature_click")
+        }
         let micOK = await AVCaptureDevice.requestAccess(for: .audio)
-        AppAnalytics.permissionResult(permission: "microphone", granted: micOK)
+        if micBefore == .notDetermined {
+            AppAnalytics.permissionResult(permission: "microphone", granted: micOK)
+        }
         let ok = await installCamera(position: .front, includeMic: true)
         ready = ok
         isFront = true
@@ -208,8 +222,11 @@ final class FacecamCamera: NSObject, ObservableObject, AVCaptureFileOutputRecord
     /// Preview-only session for the floating facecam bubble: camera permission
     /// only (no microphone), front camera, session running.
     func startPreview() async -> Bool {
+        let camBefore = AVCaptureDevice.authorizationStatus(for: .video)
         let camOK = await AVCaptureDevice.requestAccess(for: .video)
-        AppAnalytics.permissionResult(permission: "camera", granted: camOK)
+        if camBefore == .notDetermined {
+            AppAnalytics.permissionResult(permission: "camera", granted: camOK)
+        }
         guard camOK else { return false }
         let ok = await installCamera(position: .front, includeMic: false)
         if ok {

@@ -132,7 +132,8 @@ final class AdsManager: NSObject, ObservableObject {
                         // message published in AdMob yet): do not leave the app with
                         // no ads at all — run ATT and start the SDK; UMP is retried
                         // on the next foreground and will gate EEA traffic then.
-                        AppAnalytics.ad(status: "consent_fallback_start", format: "sdk", placement: "app_launch")
+                        AppAnalytics.ad(status: "not_ready", format: "interstitial", placement: "app_launch",
+                                        errorCode: "no_fill")
                         self.afterConsent(skipATTDelay: false, force: true)
                     } else {
                         onMain(after: 5) { [weak self] in self?.start() }
@@ -141,11 +142,12 @@ final class AdsManager: NSObject, ObservableObject {
                 }
                 guard let vc = UIApplication.topViewController() else {
                     self.consentFlowRunning = false
-                    AppAnalytics.consentResult("not_required")
+                    self.logConsentOutcome("not_required")
                     self.afterConsent(skipATTDelay: false)
                     return
                 }
                 if ConsentInformation.shared.consentStatus == .required {
+                    self.consentPrompted = true
                     AppAnalytics.permission(type: "ad_consent", status: "prompt_shown",
                                             feature: AppAnalytics.Feature.ads, trigger: "auto_on_launch",
                                             popup: "consent_form")
@@ -162,7 +164,7 @@ final class AdsManager: NSObject, ObservableObject {
                         let result = status == .obtained ? "obtained"
                             : status == .required ? "required"
                             : status == .notRequired ? "not_required" : "unknown"
-                        AppAnalytics.consentResult(result)
+                        self.logConsentOutcome(result)
                         self.updatePrivacyOptionsFlag()
                         self.afterConsent(skipATTDelay: false)
                     }
@@ -193,6 +195,7 @@ final class AdsManager: NSObject, ObservableObject {
 
     private var attRequested = false
     private var umpFailures = 0
+    private var consentPrompted = false
 
     private func afterConsent(skipATTDelay: Bool, force: Bool = false) {
         guard force || ConsentInformation.shared.canRequestAds, !sdkReady else { return }
@@ -201,13 +204,26 @@ final class AdsManager: NSObject, ObservableObject {
         // ATT after the consent form, and only once the app is active.
         onMain(after: skipATTDelay ? 0 : 0.6) {
             let before = ATTrackingManager.trackingAuthorizationStatus
-            if before == .notDetermined { AppAnalytics.attPromptShown() }
-            ATTrackingManager.requestTrackingAuthorization { status in
-                AppAnalytics.attResult(status)
-                AdjustTracker.updateTrackingConsent(status)
-                Task { @MainActor in self.startSDK() }
+            if before == .notDetermined {
+                AppAnalytics.attPromptShown()
+                ATTrackingManager.requestTrackingAuthorization { status in
+                    AppAnalytics.attResult(status)
+                    AdjustTracker.updateTrackingConsent(status)
+                    Task { @MainActor in self.startSDK() }
+                }
+            } else {
+                AdjustTracker.updateTrackingConsent(before)
+                self.startSDK()
             }
         }
+    }
+
+    /// Log UMP when the form was shown, or once for the first silent outcome.
+    private func logConsentOutcome(_ result: String) {
+        let key = "ga4_consent_logged"
+        if !consentPrompted, UserDefaults.standard.bool(forKey: key) { return }
+        UserDefaults.standard.set(true, forKey: key)
+        AppAnalytics.consentResult(result)
     }
 
     private func startSDK() {
@@ -572,14 +588,14 @@ final class AdsManager: NSObject, ObservableObject {
         if let skipped = interstitialGate() {
             // Cool-down (or cap / first delay) still running: this leave is free.
             // Nothing is "owed" — the next leave after the timer ends shows the ad.
-            AppAnalytics.ad(status: skipped, format: "interstitial", placement: "back_to_home",
-                            errorCode: skipped == "skipped_cooldown" ? "cooldown_\(Int(interstitialCooldownRemaining.rounded(.up)))s" : "none")
+            AppAnalytics.ad(status: "not_ready", format: "interstitial", placement: "back_to_home",
+                            errorCode: skipped)
             onDone(); return
         }
         guard canShowFullscreen(), !interstitials.isEmpty,
               let vc = UIApplication.topViewController() else {
             AppAnalytics.ad(status: "not_ready", format: "interstitial", placement: "back_to_home",
-                            errorCode: interstitials.isEmpty ? "not_loaded" : "busy")
+                            errorCode: interstitials.isEmpty ? "no_fill" : "busy")
             adOwed = true
             preload()
             onDone()
@@ -681,7 +697,7 @@ final class AdsManager: NSObject, ObservableObject {
         } else {
             rewardCompletion = nil
             AppAnalytics.ad(status: "not_ready", format: "rewarded", placement: placement, unitId: AdConfig.rewarded,
-                            errorCode: "not_loaded")
+                            errorCode: "no_fill")
             preload()
             completion(false)
         }
@@ -695,14 +711,14 @@ final class AdsManager: NSObject, ObservableObject {
         let needed = rc.rewardAdsNeeded
         p.rewardProgress += 1
         AppAnalytics.featureStep(AppAnalytics.Feature.rewardedUnlock, step: p.rewardProgress,
-                                 name: "rewarded_video_\(p.rewardProgress)_of_\(needed)")
+                                 name: "processing_started")
         if p.rewardProgress >= needed {
             p.rewardProgress = 0
             let hours = rc.rewardUnlockHours
             Store.shared.grantUnlock(seconds: TimeInterval(hours * 3600))
             SoundFx.reward()
             AppAnalytics.featureComplete(AppAnalytics.Feature.rewardedUnlock, status: "success",
-                                         outputAction: "pro_unlocked_\(hours)h", dataTypes: "none", itemCount: needed)
+                                         outputAction: "none", dataTypes: "none", itemCount: needed)
             return true
         }
         return false

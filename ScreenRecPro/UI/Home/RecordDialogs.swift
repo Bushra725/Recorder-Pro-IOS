@@ -137,6 +137,8 @@ struct AudioChoiceSheet: View {
                 }
                 Button(L("cancel"), role: .cancel) { AppAnalytics.tap("btn_cancel", feature: AppAnalytics.Feature.recording) }
             } message: { Text(L("ios_mic_denied_body")) }
+            .analyticsPresented("mic_denied_dialog", screenClass: "MicDeniedAlert",
+                                isPresented: micDenied, feature: AppAnalytics.Feature.recording)
         }
     }
 

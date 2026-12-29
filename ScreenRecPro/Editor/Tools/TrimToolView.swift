@@ -72,6 +72,8 @@ struct TrimToolView: View {
             }
             Button(L("done"), role: .cancel) { AppAnalytics.tap("btn_saved_done"); player.pause(); Router.shared.closeFeature() }
         } message: { Text(L("ios_export_saved_body")) }
+        .analyticsPresented(AppAnalytics.Screen.exportSaved, screenClass: "ExportSavedAlert",
+                            isPresented: showSaved, feature: AppAnalytics.feature(for: mode))
     }
 
     @State private var completed = false

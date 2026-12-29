@@ -38,6 +38,12 @@ struct PhotoEditorView: View {
         .analyticsToolScreen(startWithBrush ? AppAnalytics.Screen.brush : AppAnalytics.Screen.photoEditor,
                              screenClass: "PhotoEditorView", feature: AppAnalytics.Feature.photoEditor)
         .task { await m.load() }
+        .onAppear {
+            DispatchQueue.main.async { trackPhotoPanel(m.panel) }
+        }
+        .onChange(of: m.panel) { panel in
+            trackPhotoPanel(panel)
+        }
         .confirmationDialog(L("leave_editor_title"), isPresented: $confirmLeave, titleVisibility: .visible) {
             Button(L("save_to_gallery")) { AppAnalytics.tap("btn_leave_save"); Task { if await m.save() != nil { close() } } }
             Button(L("discard"), role: .destructive) {
@@ -47,6 +53,8 @@ struct PhotoEditorView: View {
             }
             Button(L("cancel"), role: .cancel) { AppAnalytics.tap("btn_leave_cancel") }
         }
+        .analyticsPresented(AppAnalytics.Screen.leaveEditor, screenClass: "LeaveEditorDialog",
+                            isPresented: confirmLeave, feature: AppAnalytics.Feature.photoEditor)
         .alert(L("add_text"), isPresented: $addingText) {
             TextField(L("your_text"), text: $draft)
             Button(L("add")) {
@@ -58,9 +66,23 @@ struct PhotoEditorView: View {
         .alert(L("trim_saved_title"), isPresented: $showSaved) {
             Button(L("done"), role: .cancel) { AppAnalytics.tap("btn_saved_done"); close() }
         } message: { Text(L("ios_export_saved_body")) }
+        .analyticsPresented(AppAnalytics.Screen.exportSaved, screenClass: "ExportSavedAlert",
+                            isPresented: showSaved, feature: AppAnalytics.Feature.photoEditor)
     }
 
     private func close() { Router.shared.closeFeature() }
+
+    private func trackPhotoPanel(_ panel: PhotoEditorModel.Panel?) {
+        if ScreenTracker.shared.currentScreen.hasPrefix("photo_panel_") {
+            ScreenTracker.shared.exit(ScreenTracker.shared.currentScreen, exitType: "back_pressed")
+        }
+        if let panel {
+            ScreenTracker.shared.enter(AppAnalytics.Screen.photoPanel(panel.rawValue),
+                                       screenClass: "PhotoPanelView",
+                                       feature: AppAnalytics.Feature.photoEditor,
+                                       entryMethod: "home_card")
+        }
+    }
 
     private var topBar: some View {
         HStack {

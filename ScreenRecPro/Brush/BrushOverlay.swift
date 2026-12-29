@@ -202,7 +202,7 @@ struct BrushOverlay: View {
                 Engagement.shared.onEditCompleted()
                 AppAnalytics.featureComplete(AppAnalytics.Feature.brush, status: "success",
                                              dataSizeMb: Double(AppAnalytics.fileSizeKb(saved)) / 1024,
-                                             outputAction: "saved_to_device", dataTypes: "photos")
+                                             outputAction: "saved_to_device", dataTypes: "photos_videos")
                 notice = L("screenshot_saved_title")
             } else {
                 notice = L("export_failed")

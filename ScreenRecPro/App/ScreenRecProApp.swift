@@ -53,7 +53,6 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         Crashlytics.crashlytics().setCustomValue(AppConfig.version, forKey: "app_version_build")
         AppAnalytics.start()
         #if DEBUG
-        AppAnalytics.log("debug_view_ready", ["source": "app_launch"])
         print("[Firebase] DebugView enabled — open Firebase Console › Analytics › DebugView")
         #endif
         RemoteConfigManager.shared.start()
@@ -159,6 +158,7 @@ struct RootView: View {
                 wentToBackground = false
             case .background:
                 wentToBackground = true
+                AppAnalytics.markSessionActive()
             default:
                 break
             }

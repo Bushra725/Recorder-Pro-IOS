@@ -32,6 +32,14 @@ final class ScreenTracker: @unchecked Sendable {
 
     private init() {}
 
+    private static let rootScreens: Set<String> = [
+        AppAnalytics.Screen.splash,
+        AppAnalytics.Screen.homeVideo,
+        AppAnalytics.Screen.homePhoto,
+        AppAnalytics.Screen.homeEdit,
+        AppAnalytics.Screen.settings
+    ]
+
     // MARK: - Lifecycle
 
     func activate() {
@@ -92,11 +100,11 @@ final class ScreenTracker: @unchecked Sendable {
             lock.unlock()
             return
         }
-        // Root swaps (splash → onboarding / home) deliver the next onAppear
-        // before the previous onDisappear, so splash would otherwise exit only
-        // after tutorial_begin / onboarding_step.
+        // Root swaps (splash → onboarding / home, tab → tab) can deliver the
+        // next onAppear before the previous onDisappear.
         if let top = stack.last, top.name != name,
-           entryMethod == "cold_launch" || top.name == AppAnalytics.Screen.splash {
+           entryMethod == "cold_launch" || top.name == AppAnalytics.Screen.splash
+            || (Self.rootScreens.contains(top.name) && Self.rootScreens.contains(name)) {
             let spent = Int(Date().timeIntervalSince(top.enteredAt))
             replaced = (top, spent, _lastAction)
             stack.removeLast()
@@ -175,6 +183,7 @@ final class ScreenTracker: @unchecked Sendable {
         let action = _lastAction
         lock.unlock()
         AppAnalytics.screenExit(name: top.name, exitType: "app_minimized", timeSpentSec: spent, lastAction: action)
+        AppAnalytics.markSessionActive()
     }
 
     private func appResumed() {
@@ -185,6 +194,8 @@ final class ScreenTracker: @unchecked Sendable {
         top.enteredAt = Date()
         stack[stack.count - 1] = top
         lock.unlock()
+        // Same session if the app was only briefly away; new session after 30 min idle.
+        AppAnalytics.resumeOrStartSession()
         AppAnalytics.screenView(name: top.name, screenClass: top.screenClass, previousScreen: top.name,
                                 entryMethod: "app_resume", feature: top.feature)
     }
@@ -231,6 +242,18 @@ extension View {
                              entry: String = "home_card") -> some View {
         analyticsScreen(name, screenClass: screenClass, feature: feature, entry: entry,
                         exit: { ScreenTracker.shared.exitTypeForLeaving(feature) })
+    }
+
+    /// Alerts / dialogs: log `screen_view` while presented and `screen_exit` on dismiss.
+    func analyticsPresented(_ name: String, screenClass: String, isPresented: Bool,
+                            feature: String = AppAnalytics.Feature.navigation,
+                            entry: String = "auto") -> some View {
+        background {
+            if isPresented {
+                Color.clear
+                    .analyticsScreen(name, screenClass: screenClass, feature: feature, entry: entry, exit: { "auto" })
+            }
+        }
     }
 }
 

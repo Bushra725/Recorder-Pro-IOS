@@ -124,8 +124,9 @@ private struct BannerContainer: UIViewRepresentable {
         func bannerView(_ bannerView: BannerView, didFailToReceiveAdWithError error: Error) {
             loaded.wrappedValue = false
             let ms = Int(Date().timeIntervalSince(requestedAt) * 1000)
-            AppAnalytics.ad(status: "load_failed", format: "banner", placement: placement, unitId: unitID,
-                            errorCode: "gad_\((error as NSError).code)", elapsedMs: ms)
+            AppAnalytics.ad(status: "not_ready", format: "banner", placement: placement, unitId: unitID,
+                            errorCode: (error as NSError).code == 3 ? "no_fill" : "gad_\((error as NSError).code)",
+                            elapsedMs: ms)
             scheduleRetry()
         }
 
@@ -241,8 +242,9 @@ final class NativeLoader: NSObject, NativeAdLoaderDelegate, NativeAdDelegate {
 
     func adLoader(_ adLoader: AdLoader, didFailToReceiveAdWithError error: Error) {
         let ms = Int(Date().timeIntervalSince(requestedAt) * 1000)
-        AppAnalytics.ad(status: "load_failed", format: "native", placement: Self.placement, unitId: AdConfig.native,
-                        errorCode: "gad_\((error as NSError).code)", elapsedMs: ms)
+        AppAnalytics.ad(status: "not_ready", format: "native", placement: Self.placement, unitId: AdConfig.native,
+                        errorCode: (error as NSError).code == 3 ? "no_fill" : "gad_\((error as NSError).code)",
+                        elapsedMs: ms)
         attempts += 1
         let attempt = attempts
         Task { @MainActor [weak self] in

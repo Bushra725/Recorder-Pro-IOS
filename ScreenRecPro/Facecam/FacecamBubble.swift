@@ -43,7 +43,7 @@ struct FacecamBubble: View {
         .ignoresSafeArea()
         .task { await startCamera() }
         .onDisappear { camera.stopSession() }
-        .analyticsScreen(AppAnalytics.Screen.facecam, screenClass: "FacecamBubble",
+        .analyticsScreen(AppAnalytics.Screen.facecamBubble, screenClass: "FacecamBubble",
                          feature: AppAnalytics.Feature.facecam, entry: "home_card")
     }
 

@@ -48,16 +48,23 @@ struct StudioView: View {
         .analyticsToolScreen(screenName, screenClass: "StudioView", feature: AppAnalytics.feature(for: vm.mode))
         .task { await vm.load() }
         .onDisappear { vm.teardown() }
+        .onChange(of: vm.panel) { panel in
+            trackStudioPanel(panel)
+        }
         .confirmationDialog(L("leave_editor_title"), isPresented: $confirmLeave, titleVisibility: .visible) {
             Button(L("save_to_gallery")) { AppAnalytics.tap("btn_leave_save"); Task { await vm.export(); if vm.exportedURL != nil { showSaved = true } } }
             Button(L("save_as_draft")) { AppAnalytics.tap("btn_leave_draft"); vm.saveDraft(); vm.notice = L("draft_saved"); abandon("draft_saved"); close() }
             Button(L("discard"), role: .destructive) { AppAnalytics.tap("btn_leave_discard"); vm.deleteDraft(); abandon("discarded"); close() }
             Button(L("cancel"), role: .cancel) { AppAnalytics.tap("btn_leave_cancel") }
         } message: { Text(L("leave_editor_body")) }
+        .analyticsPresented(AppAnalytics.Screen.leaveEditor, screenClass: "LeaveEditorDialog",
+                            isPresented: confirmLeave, feature: AppAnalytics.feature(for: vm.mode))
         .alert(L("trim_saved_title"), isPresented: $showSaved) {
             Button(L("play")) { AppAnalytics.tap("btn_saved_play"); playExported = vm.exportedURL }
             Button(L("done"), role: .cancel) { AppAnalytics.tap("btn_saved_done"); close() }
         } message: { Text(L("ios_export_saved_body")) }
+        .analyticsPresented(AppAnalytics.Screen.exportSaved, screenClass: "ExportSavedAlert",
+                            isPresented: showSaved, feature: AppAnalytics.feature(for: vm.mode))
         .fullScreenCover(item: Binding(get: { playExported.map(IdentifiedURL.init) },
                                        set: { playExported = $0?.url })) { item in
             InlinePlayer(url: item.url) { playExported = nil; close() }
@@ -67,6 +74,18 @@ struct StudioView: View {
     private func close() {
         vm.teardown()
         Router.shared.closeFeature()
+    }
+
+    private func trackStudioPanel(_ panel: StudioTool?) {
+        if ScreenTracker.shared.currentScreen.hasPrefix("studio_panel_") {
+            ScreenTracker.shared.exit(ScreenTracker.shared.currentScreen, exitType: "back_pressed")
+        }
+        if let panel {
+            ScreenTracker.shared.enter(AppAnalytics.Screen.studioPanel(panel.rawValue),
+                                       screenClass: "ToolPanelView",
+                                       feature: AppAnalytics.feature(for: vm.mode),
+                                       entryMethod: "home_card")
+        }
     }
 
     private var screenName: String {
